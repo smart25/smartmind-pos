@@ -609,6 +609,7 @@ export interface SyncPosSalePayload {
   amount_tendered_kobo: number;
   change_due_kobo: number;
   payment_method: string;
+  payment_reference?: string;
   status: 'completed' | 'refunded' | 'voided';
   idempotency_key?: string;
 }
@@ -2866,6 +2867,10 @@ if (isPlatformAdmin) {
         amountTenderedKobo: sale.amount_tendered_kobo,
         changeDueKobo: sale.change_due_kobo,
         paymentMethod: sale.payment_method,
+        ...(typeof sale.payment_reference === 'string' &&
+        sale.payment_reference.trim().length > 0
+          ? { paymentReference: sale.payment_reference.trim().slice(0, 256) }
+          : {}),
         status: 'completed',
         idempotencyKey: req.idempotencyKey,
         syncAckId: ackId,

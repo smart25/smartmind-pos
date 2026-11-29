@@ -416,12 +416,13 @@ service cloud.firestore {
         'id', 'shopId', 'businessId', 'receiptNumber', 'terminalId',
         'cashierUserId', 'cashierName', 'subtotalKobo', 'discountAmountKobo',
         'taxRatePercent', 'taxAmountKobo', 'totalAmountKobo',
-        'amountTenderedKobo', 'changeDueKobo', 'paymentMethod',
+        'amountTenderedKobo', 'changeDueKobo', 'paymentMethod', 'paymentReference',
         'status', 'idempotencyKey', 'syncAckId', 'schemaVersion', 'createdAt', 'syncedAt'
       ];
       return data.keys().hasOnly(allowedFields) &&
-        ((data.size() == 20 && !('syncAckId' in data)) ||
-         (data.size() == 21 && 'syncAckId' in data && data.syncAckId is string && data.syncAckId.size() <= 128)) &&
+        data.size() >= 20 && data.size() <= 22 &&
+        (!('syncAckId' in data) || (data.syncAckId is string && data.syncAckId.size() <= 128)) &&
+        (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 256)) &&
         data.id == saleId &&
         data.shopId == shopId &&
         data.businessId == businessId &&
