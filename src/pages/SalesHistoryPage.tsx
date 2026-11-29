@@ -32,9 +32,12 @@ import {
 } from '../types/pos';
 import {
   extractSaleDateYmd,
+  extractSalePaymentSplits,
   filterAndSortSalesHistory,
   formatCurrency,
+  formatSplitPaymentBreakdown,
   getDateRangeBoundsForPreset,
+  getSaleAmountForPaymentFilter,
   getShopPrinterSettings,
   getShopSalesUsers,
   getTodayYmd,
@@ -240,9 +243,12 @@ export const SalesHistoryPage: React.FC<SalesHistoryPageProps> = ({
   const filteredTotal = useMemo(
     () =>
       Math.round(
-        filteredSales.reduce((sum, s) => sum + s.totalAmount, 0) * 100
+        filteredSales.reduce(
+          (sum, s) => sum + getSaleAmountForPaymentFilter(s, paymentFilter),
+          0
+        ) * 100
       ) / 100,
-    [filteredSales]
+    [filteredSales, paymentFilter]
   );
 
   const handleSelectPreset = (preset: SalesDateRangePreset) => {
@@ -479,6 +485,8 @@ export const SalesHistoryPage: React.FC<SalesHistoryPageProps> = ({
               <option value="cash">Cash</option>
               <option value="bank_transfer">Bank Transfer</option>
               <option value="pos_card">POS Card</option>
+              <option value="split_payment">Split Payment</option>
+              <option value="credit">Credit (Debt Book)</option>
             </select>
 
             <select
@@ -860,10 +868,24 @@ export const SalesHistoryPage: React.FC<SalesHistoryPageProps> = ({
                         </span>
                       </div>
 
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-700 capitalize">
-                          {sale.paymentMethod.replace('_', ' ')}
-                        </span>
+                      <div className="flex items-center justify-between text-xs gap-2">
+                        <div className="min-w-0">
+                          <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-700 capitalize">
+                            {sale.paymentMethod.replace('_', ' ')}
+                          </span>
+                          {sale.paymentMethod === 'split_payment' && (() => {
+                            const splits = extractSalePaymentSplits(sale);
+                            const breakdown =
+                              splits.length > 0
+                                ? formatSplitPaymentBreakdown(splits, symbol)
+                                : sale.paymentReference;
+                            return breakdown ? (
+                              <p className="text-[11px] text-indigo-700 font-medium mt-1 truncate">
+                                {breakdown}
+                              </p>
+                            ) : null;
+                          })()}
+                        </div>
                         {sale.status === 'completed' ||
                         sale.status === 'completed_demo' ||
                         sale.syncStatus === 'synced' ||
@@ -993,8 +1015,22 @@ export const SalesHistoryPage: React.FC<SalesHistoryPageProps> = ({
                           <td className="py-3.5 px-2.5 text-slate-700 whitespace-nowrap">
                             {sale.cashierName}
                           </td>
-                          <td className="py-3.5 px-2.5 capitalize text-slate-700 whitespace-nowrap">
-                            {sale.paymentMethod.replace('_', ' ')}
+                          <td className="py-3.5 px-2.5 text-slate-700">
+                            <span className="capitalize whitespace-nowrap block">
+                              {sale.paymentMethod.replace('_', ' ')}
+                            </span>
+                            {sale.paymentMethod === 'split_payment' && (() => {
+                              const splits = extractSalePaymentSplits(sale);
+                              const breakdown =
+                                splits.length > 0
+                                  ? formatSplitPaymentBreakdown(splits, symbol)
+                                  : sale.paymentReference;
+                              return breakdown ? (
+                                <span className="block text-[11px] text-indigo-700 font-medium leading-tight mt-0.5">
+                                  {breakdown}
+                                </span>
+                              ) : null;
+                            })()}
                           </td>
                           <td className="py-3.5 px-2.5 whitespace-nowrap">
                             {sale.status === 'completed' ||
@@ -1013,7 +1049,18 @@ export const SalesHistoryPage: React.FC<SalesHistoryPageProps> = ({
                             )}
                           </td>
                           <td className="py-3.5 px-2.5 font-mono tabular-nums font-bold text-slate-900 text-right whitespace-nowrap">
-                            {formatCurrency(sale.totalAmount, symbol)}
+                            {formatCurrency(
+                              getSaleAmountForPaymentFilter(sale, paymentFilter),
+                              symbol
+                            )}
+                            {sale.paymentMethod === 'split_payment' &&
+                              (paymentFilter === 'cash' ||
+                                paymentFilter === 'bank_transfer' ||
+                                paymentFilter === 'pos_card') && (
+                                <span className="block text-[10px] font-normal text-slate-400">
+                                  of {formatCurrency(sale.totalAmount, symbol)}
+                                </span>
+                              )}
                           </td>
                           <td className="py-3.5 px-2.5 text-right whitespace-nowrap">
                             <button

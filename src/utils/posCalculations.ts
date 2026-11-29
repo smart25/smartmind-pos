@@ -2084,8 +2084,20 @@ export function filterAndSortSalesHistory(
     ) {
       return false;
     }
-    if (paymentFilter !== 'all' && sale.paymentMethod !== paymentFilter) {
-      return false;
+    if (paymentFilter !== 'all') {
+      if (sale.paymentMethod !== paymentFilter) {
+        const isSplitIncluded =
+          sale.paymentMethod === 'split_payment' &&
+          (paymentFilter === 'cash' ||
+            paymentFilter === 'bank_transfer' ||
+            paymentFilter === 'pos_card') &&
+          extractSalePaymentSplits(sale).some(
+            (sp) => sp.method === paymentFilter && sp.amount > 0
+          );
+        if (!isSplitIncluded) {
+          return false;
+        }
+      }
     }
     if (statusFilter !== 'all' && sale.status !== statusFilter) {
       return false;
@@ -2266,31 +2278,40 @@ export function buildSalesSummaryReportData(
 
   const round2 = (n: number) => Math.round(n * 100) / 100;
 
-  const transferTotal = round2(
-    activeSales
-      .filter((s) => s.paymentMethod === 'bank_transfer')
-      .reduce((sum, s) => sum + s.totalAmount, 0)
-  );
-  const posTotal = round2(
-    activeSales
-      .filter((s) => s.paymentMethod === 'pos_card')
-      .reduce((sum, s) => sum + s.totalAmount, 0)
-  );
-  const cashTotal = round2(
-    activeSales
-      .filter((s) => s.paymentMethod === 'cash')
-      .reduce((sum, s) => sum + s.totalAmount, 0)
-  );
-  const creditSalesTotal = round2(
-    activeSales
-      .filter((s) => s.paymentMethod === 'credit')
-      .reduce((sum, s) => sum + s.totalAmount, 0)
-  );
-  const splitTotal = round2(
-    activeSales
-      .filter((s) => s.paymentMethod === 'split_payment')
-      .reduce((sum, s) => sum + s.totalAmount, 0)
-  );
+  let rawTransfer = 0;
+  let rawPos = 0;
+  let rawCash = 0;
+  let rawCredit = 0;
+  let rawUnallocatedSplit = 0;
+
+  for (const sale of activeSales) {
+    if (sale.paymentMethod === 'bank_transfer') {
+      rawTransfer += sale.totalAmount;
+    } else if (sale.paymentMethod === 'pos_card') {
+      rawPos += sale.totalAmount;
+    } else if (sale.paymentMethod === 'cash') {
+      rawCash += sale.totalAmount;
+    } else if (sale.paymentMethod === 'credit') {
+      rawCredit += sale.totalAmount;
+    } else if (sale.paymentMethod === 'split_payment') {
+      const splits = extractSalePaymentSplits(sale);
+      if (splits.length > 0) {
+        for (const sp of splits) {
+          if (sp.method === 'bank_transfer') rawTransfer += sp.amount;
+          else if (sp.method === 'pos_card') rawPos += sp.amount;
+          else if (sp.method === 'cash') rawCash += sp.amount;
+        }
+      } else {
+        rawUnallocatedSplit += sale.totalAmount;
+      }
+    }
+  }
+
+  const transferTotal = round2(rawTransfer);
+  const posTotal = round2(rawPos);
+  const cashTotal = round2(rawCash);
+  const creditSalesTotal = round2(rawCredit);
+  const splitTotal = round2(rawUnallocatedSplit);
 
   const totalSales = round2(
     activeSales.reduce((sum, s) => sum + s.totalAmount, 0)
@@ -3803,6 +3824,72 @@ export function formatSplitPaymentBreakdown(
     .filter((s) => s.amount > 0)
     .map((s) => `${labelFor(s.method)}: ${formatCurrency(s.amount, currencySymbol)}`)
     .join(' + ');
+}
+
+/**
+ * Extracts structured split payment entries from a sale, supporting both
+ * in-memory `sale.paymentSplits` and cloud-synced `sale.paymentReference`
+ * strings formatted like "Transfer: ₦6,000.00 + Cash: ₦4,000.00".
+ */
+export function extractSalePaymentSplits(
+  sale: Pick<SaleTransaction, 'paymentMethod' | 'paymentSplits' | 'paymentReference'>
+): SplitPaymentEntry[] {
+  if (Array.isArray(sale.paymentSplits) && sale.paymentSplits.length > 0) {
+    return sale.paymentSplits.filter((s) => Number(s.amount) > 0);
+  }
+  if (sale.paymentMethod !== 'split_payment' || !sale.paymentReference) {
+    return [];
+  }
+
+  const parsed: SplitPaymentEntry[] = [];
+  const parts = sale.paymentReference.split('+');
+  for (const part of parts) {
+    const trimmed = part.trim();
+    const match = trimmed.match(
+      /^(cash|transfer|bank\s*transfer|pos\s*card|pos)\s*:\s*[^0-9.-]*([0-9][0-9,]*(?:\.[0-9]+)?)/i
+    );
+    if (!match) continue;
+    const rawLabel = match[1].toLowerCase().replace(/\s+/g, '');
+    const amount = Math.round(parseFloat(match[2].replace(/,/g, '')) * 100) / 100;
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+
+    let method: SplitPaymentEntry['method'] | null = null;
+    if (rawLabel === 'cash') method = 'cash';
+    else if (rawLabel === 'transfer' || rawLabel === 'banktransfer') method = 'bank_transfer';
+    else if (rawLabel === 'pos' || rawLabel === 'poscard') method = 'pos_card';
+
+    if (method) {
+      parsed.push({ method, amount });
+    }
+  }
+  return parsed;
+}
+
+/**
+ * Returns the portion of a sale's amount attributable to the active payment filter.
+ * For split sales filtered by Cash/Transfer/POS Card, returns only that method's share
+ * so period totals reconcile with physical cash drawers and bank/POS settlements.
+ */
+export function getSaleAmountForPaymentFilter(
+  sale: Pick<SaleTransaction, 'totalAmount' | 'paymentMethod' | 'paymentSplits' | 'paymentReference'>,
+  paymentFilter: 'all' | PaymentMethod
+): number {
+  if (
+    paymentFilter === 'all' ||
+    paymentFilter === 'split_payment' ||
+    paymentFilter === 'credit' ||
+    sale.paymentMethod === paymentFilter
+  ) {
+    return sale.totalAmount;
+  }
+  if (sale.paymentMethod === 'split_payment') {
+    const splits = extractSalePaymentSplits(sale);
+    const sum = splits
+      .filter((sp) => sp.method === paymentFilter)
+      .reduce((acc, sp) => acc + sp.amount, 0);
+    return Math.round(sum * 100) / 100;
+  }
+  return 0;
 }
 
 

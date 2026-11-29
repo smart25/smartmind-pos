@@ -45,6 +45,8 @@ import {
   PosCustomerTab,
   validateSplitPayments,
   formatSplitPaymentBreakdown,
+  extractSalePaymentSplits,
+  getSaleAmountForPaymentFilter,
 } from './posCalculations';
 import {
   User,
@@ -2105,6 +2107,80 @@ test('Multiple / Split Payment validation and breakdown formatting', () => {
     formatSplitPaymentBreakdown(balanced.normalizedSplits, '₦'),
     'Transfer: ₦6,000.00 + Cash: ₦4,000.00'
   );
+
+  // Cloud-synced split sale (relying on paymentReference string)
+  const syncedSplitSale: SaleTransaction = {
+    id: 'sale-split-1',
+    shopId: 'shop-1',
+    businessId: 'biz-1',
+    receiptNumber: 'PFF-2026-0999',
+    terminalId: 'WIN-POS-1',
+    cashierUserId: 'usr-1',
+    cashierName: 'Uzonna',
+    createdAt: '2026-11-29 04:19 PM',
+    items: [
+      {
+        id: 'line-1',
+        productId: 'prod-1',
+        sku: 'SKU-1',
+        barcode: '123456',
+        productName: 'Test Item',
+        unitPrice: 10000,
+        costPrice: 7000,
+        quantity: 1,
+        lineTotal: 10000,
+      },
+    ],
+    subtotal: 10000,
+    discountAmount: 0,
+    taxRatePercent: 0,
+    taxAmount: 0,
+    totalAmount: 10000,
+    amountTendered: 10000,
+    changeDue: 0,
+    paymentMethod: 'split_payment',
+    paymentReference: 'Transfer: ₦6,000.00 + Cash: ₦4,000.00',
+    status: 'completed',
+    syncStatus: 'synced',
+  };
+
+  const extracted = extractSalePaymentSplits(syncedSplitSale);
+  assert.equal(extracted.length, 2);
+  assert.equal(extracted[0].method, 'bank_transfer');
+  assert.equal(extracted[0].amount, 6000);
+  assert.equal(extracted[1].method, 'cash');
+  assert.equal(extracted[1].amount, 4000);
+
+  // Option B: filtering by Cash or Transfer includes the split sale; POS Card excludes it
+  assert.equal(
+    filterAndSortSalesHistory([syncedSplitSale], { paymentFilter: 'cash' }).length,
+    1
+  );
+  assert.equal(
+    filterAndSortSalesHistory([syncedSplitSale], { paymentFilter: 'bank_transfer' }).length,
+    1
+  );
+  assert.equal(
+    filterAndSortSalesHistory([syncedSplitSale], { paymentFilter: 'pos_card' }).length,
+    0
+  );
+  assert.equal(
+    filterAndSortSalesHistory([syncedSplitSale], { paymentFilter: 'split_payment' }).length,
+    1
+  );
+
+  // Per-filter amount allocation for Period Total reconciliation
+  assert.equal(getSaleAmountForPaymentFilter(syncedSplitSale, 'cash'), 4000);
+  assert.equal(getSaleAmountForPaymentFilter(syncedSplitSale, 'bank_transfer'), 6000);
+  assert.equal(getSaleAmountForPaymentFilter(syncedSplitSale, 'all'), 10000);
+
+  // Option 2: Sales Summary allocates split portions directly into Cash & Transfer buckets
+  const summary = buildSalesSummaryReportData([syncedSplitSale]);
+  assert.equal(summary.transferTotal, 6000);
+  assert.equal(summary.cashTotal, 4000);
+  assert.equal(summary.posTotal, 0);
+  assert.equal(summary.splitTotal, 0);
+  assert.equal(summary.totalSales, 10000);
 });
 
 
