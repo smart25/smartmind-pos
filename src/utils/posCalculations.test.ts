@@ -43,6 +43,8 @@ import {
   getReservedStockAcrossTabs,
   analyzeTabDispatchStatus,
   PosCustomerTab,
+  validateSplitPayments,
+  formatSplitPaymentBreakdown,
 } from './posCalculations';
 import {
   User,
@@ -2069,6 +2071,40 @@ test('Bar & Table Tabs: creates table tab, calculates dispatch status, handles r
   // Reserved stock now reserves only the 2 undispatched Heinekens
   const reservedRound2 = getReservedStockAcrossTabs([tableTab], 'other-tab-id');
   assert.equal(reservedRound2['prod-heineken'], 2);
+});
+
+test('Multiple / Split Payment validation and breakdown formatting', () => {
+  const unbalanced = validateSplitPayments(
+    [{ method: 'bank_transfer', amount: 6000 }],
+    10000
+  );
+  assert.equal(unbalanced.isValid, false);
+  assert.equal(unbalanced.remainingAmount, 4000);
+
+  const overpaid = validateSplitPayments(
+    [
+      { method: 'bank_transfer', amount: 6000 },
+      { method: 'cash', amount: 5000 },
+    ],
+    10000
+  );
+  assert.equal(overpaid.isValid, false);
+  assert.equal(overpaid.remainingAmount, -1000);
+
+  const balanced = validateSplitPayments(
+    [
+      { method: 'bank_transfer', amount: 6000 },
+      { method: 'cash', amount: 4000 },
+    ],
+    10000
+  );
+  assert.equal(balanced.isValid, true);
+  assert.equal(balanced.remainingAmount, 0);
+  assert.equal(balanced.normalizedSplits.length, 2);
+  assert.equal(
+    formatSplitPaymentBreakdown(balanced.normalizedSplits, '₦'),
+    'Transfer: ₦6,000.00 + Cash: ₦4,000.00'
+  );
 });
 
 

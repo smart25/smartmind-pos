@@ -340,6 +340,13 @@ export type PaymentMethod =
   | 'credit'
   | 'split_payment';
 
+export type SinglePaymentMethod = 'cash' | 'bank_transfer' | 'pos_card';
+
+export interface SplitPaymentEntry {
+  method: SinglePaymentMethod;
+  amount: number;
+}
+
 export type TransactionStatus =
   | 'completed'
   | 'completed_demo'
@@ -379,6 +386,7 @@ export interface SaleTransaction {
   changeDue: number;
   paymentMethod: PaymentMethod;
   paymentReference?: string;
+  paymentSplits?: SplitPaymentEntry[];
   creditCustomerId?: string;
   creditCustomerName?: string;
   creditCustomerPhone?: string;
@@ -473,6 +481,7 @@ export interface InvoicePaymentRecord {
   amount: number;
   paymentMethod: PaymentMethod;
   paymentReference?: string;
+  paymentSplits?: SplitPaymentEntry[];
   notes?: string;
   recordedByUserId: string;
   recordedByName: string;

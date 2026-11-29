@@ -18,6 +18,7 @@ import {
   Shop,
   ShopCategory,
   ShopPrinterSettings,
+  SplitPaymentEntry,
   StockAdjustment,
   StockAdjustmentType,
   Supplier,
@@ -3731,6 +3732,77 @@ export function filterSupplierReportData(
     itemizedRows,
     summary,
   };
+}
+
+export interface SplitPaymentValidationResult {
+  isValid: boolean;
+  totalAllocated: number;
+  remainingAmount: number;
+  normalizedSplits: SplitPaymentEntry[];
+  error?: string;
+}
+
+export function validateSplitPayments(
+  entries: SplitPaymentEntry[],
+  saleTotalAmount: number
+): SplitPaymentValidationResult {
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  const target = round2(Math.max(0, Number(saleTotalAmount) || 0));
+
+  const normalizedSplits: SplitPaymentEntry[] = [];
+  for (const entry of entries) {
+    const amt = round2(Number(entry.amount) || 0);
+    if (amt > 0) {
+      normalizedSplits.push({ method: entry.method, amount: amt });
+    }
+  }
+
+  const totalAllocated = round2(
+    normalizedSplits.reduce((sum, item) => sum + item.amount, 0)
+  );
+  const remainingAmount = round2(target - totalAllocated);
+
+  if (normalizedSplits.length === 0) {
+    return {
+      isValid: false,
+      totalAllocated,
+      remainingAmount,
+      normalizedSplits,
+      error: 'Enter at least one payment amount.',
+    };
+  }
+
+  if (Math.abs(remainingAmount) >= 0.01) {
+    return {
+      isValid: false,
+      totalAllocated,
+      remainingAmount,
+      normalizedSplits,
+      error: 'Total amount should equal sales amount',
+    };
+  }
+
+  return {
+    isValid: true,
+    totalAllocated,
+    remainingAmount: 0,
+    normalizedSplits,
+  };
+}
+
+export function formatSplitPaymentBreakdown(
+  splits: SplitPaymentEntry[],
+  currencySymbol: string
+): string {
+  const labelFor = (m: SplitPaymentEntry['method']): string => {
+    if (m === 'cash') return 'Cash';
+    if (m === 'bank_transfer') return 'Transfer';
+    return 'POS Card';
+  };
+  return splits
+    .filter((s) => s.amount > 0)
+    .map((s) => `${labelFor(s.method)}: ${formatCurrency(s.amount, currencySymbol)}`)
+    .join(' + ');
 }
 
 

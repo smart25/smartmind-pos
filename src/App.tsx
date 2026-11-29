@@ -3556,7 +3556,8 @@ useEffect(() => {
     totalAmount: number,
     amountTendered: number,
     paymentReference?: string,
-    creditCustomer?: DebtCustomer
+    creditCustomer?: DebtCustomer,
+    paymentSplits?: import('./types/pos').SplitPaymentEntry[]
   ): SaleTransaction => {
     if (!activeShop) {
       throw new Error('No active shop selected');
@@ -3612,6 +3613,7 @@ useEffect(() => {
       paymentReference: isCreditSale
         ? paymentReference || `CREDIT-${receiptNumber}`
         : paymentReference,
+      ...(paymentSplits && paymentSplits.length > 0 ? { paymentSplits } : {}),
       creditCustomerId: creditCustomer?.id,
       creditCustomerName: creditCustomer?.fullName,
       creditCustomerPhone: creditCustomer?.phone,

@@ -47,12 +47,16 @@ import {
   ProductCategory,
   SaleTransaction,
   Shop,
+  SinglePaymentMethod,
+  SplitPaymentEntry,
   User,
 } from '../types/pos';
 import {
   calculateCartTotals,
   calculateReceiptReturnResult,
   closePosCustomerTab,
+  formatSplitPaymentBreakdown,
+  validateSplitPayments,
   createPosCustomerTab,
   CreateDebtCustomerInput,
   filterShopDebtCustomers,
@@ -97,7 +101,8 @@ interface PosPageProps {
     totalAmount: number,
     amountTendered: number,
     paymentReference?: string,
-    creditCustomer?: DebtCustomer
+    creditCustomer?: DebtCustomer,
+    paymentSplits?: SplitPaymentEntry[]
   ) => SaleTransaction;
   onProcessReceiptReturn?: (
     saleId: string,
@@ -300,6 +305,9 @@ export const PosPage: React.FC<PosPageProps> = ({
   // Checkout Modal State (for currently active tab)
   const [activePaymentModal, setActivePaymentModal] =
     useState<PaymentMethod | null>(initialDraftState.activePaymentModal);
+  const [splitPaymentRows, setSplitPaymentRows] = useState<
+    Array<{ id: string; method: SinglePaymentMethod; amountInput: string }>
+  >([{ id: 'split-1', method: 'cash', amountInput: '' }]);
   const [completedReceipt, setCompletedReceipt] =
     useState<SaleTransaction | null>(null);
   const [isPrintingReceipt, setIsPrintingReceipt] = useState<boolean>(false);
@@ -1191,12 +1199,17 @@ export const PosPage: React.FC<PosPageProps> = ({
 
   const openPaymentConfirmation = (method: PaymentMethod) => {
     if (cart.length === 0) return;
+    if (method === 'split_payment') {
+      setSplitPaymentRows([
+        { id: `split-${Date.now()}-1`, method: 'cash', amountInput: '' },
+      ]);
+    }
     const nextTendered =
       activeTab.pendingPaymentMethod === method && activeTab.amountTenderedInput
         ? activeTab.amountTenderedInput
         : totals.totalAmount.toFixed(2);
     const nextRef =
-      method === 'cash'
+      method === 'cash' || method === 'split_payment'
         ? ''
         : activeTab.pendingPaymentMethod === method &&
           activeTab.paymentReference
@@ -1215,23 +1228,77 @@ export const PosPage: React.FC<PosPageProps> = ({
     setActivePaymentModal(method);
   };
 
+  const splitValidation = validateSplitPayments(
+    splitPaymentRows.map((row) => ({
+      method: row.method,
+      amount: parseFloat(row.amountInput) || 0,
+    })),
+    totals.totalAmount
+  );
+
+  const handleAddSplitPaymentRow = () => {
+    const usedMethods = new Set(splitPaymentRows.map((r) => r.method));
+    const methodOrder: SinglePaymentMethod[] = [
+      'bank_transfer',
+      'cash',
+      'pos_card',
+    ];
+    const nextMethod =
+      methodOrder.find((m) => !usedMethods.has(m)) || 'bank_transfer';
+    const remainingPreFill =
+      splitValidation.remainingAmount > 0
+        ? String(splitValidation.remainingAmount)
+        : '';
+    setSplitPaymentRows((prev) => [
+      ...prev,
+      {
+        id: `split-${Date.now()}-${prev.length + 1}`,
+        method: nextMethod,
+        amountInput: remainingPreFill,
+      },
+    ]);
+  };
+
   const handleConfirmDemoSale = (e: React.FormEvent) => {
     e.preventDefault();
     if (!activePaymentModal || cart.length === 0) return;
 
-    const tendered = Math.max(
+    let finalMethod: PaymentMethod = activePaymentModal;
+    let finalReference = paymentReference;
+    let finalTendered = Math.max(
       totals.totalAmount,
       parseFloat(amountTenderedInput) || totals.totalAmount
     );
+    let finalSplits: SplitPaymentEntry[] | undefined;
+
+    if (activePaymentModal === 'split_payment') {
+      if (!splitValidation.isValid) return;
+      finalTendered = totals.totalAmount;
+      finalSplits = splitValidation.normalizedSplits;
+      if (finalSplits.length === 1) {
+        finalMethod = finalSplits[0].method;
+        finalReference =
+          finalMethod === 'cash'
+            ? ''
+            : `REF-${finalMethod.toUpperCase().slice(0, 3)}-${Math.floor(
+                100000 + Math.random() * 900000
+              )}`;
+      } else {
+        finalMethod = 'split_payment';
+        finalReference = formatSplitPaymentBreakdown(finalSplits, symbol);
+      }
+    }
 
     const newReceipt = onCompleteDemoSale(
       cart,
-      activePaymentModal,
+      finalMethod,
       totals.discountAmount,
       totals.taxAmount,
       totals.totalAmount,
-      tendered,
-      paymentReference
+      finalTendered,
+      finalReference,
+      undefined,
+      finalSplits
     );
 
     setCompletedReceipt(newReceipt);
@@ -2991,12 +3058,12 @@ export const PosPage: React.FC<PosPageProps> = ({
               <p className="text-xs font-semibold text-slate-700">
                 Select Payment Method:
               </p>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <button
                   type="button"
                   disabled={cart.length === 0}
                   onClick={() => openPaymentConfirmation('cash')}
-                  className="py-2.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-semibold flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer"
+                  className="py-2.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-semibold flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer"
                 >
                   <Banknote className="w-4 h-4" />
                   <span>Cash</span>
@@ -3005,7 +3072,7 @@ export const PosPage: React.FC<PosPageProps> = ({
                   type="button"
                   disabled={cart.length === 0}
                   onClick={() => openPaymentConfirmation('bank_transfer')}
-                  className="py-2.5 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-semibold flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer"
+                  className="py-2.5 px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-semibold flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer"
                 >
                   <Building className="w-4 h-4" />
                   <span>Transfer</span>
@@ -3014,10 +3081,20 @@ export const PosPage: React.FC<PosPageProps> = ({
                   type="button"
                   disabled={cart.length === 0}
                   onClick={() => openPaymentConfirmation('pos_card')}
-                  className="py-2.5 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-semibold flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer"
+                  className="py-2.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-semibold flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer"
                 >
                   <CreditCard className="w-4 h-4" />
                   <span>POS Card</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={cart.length === 0}
+                  onClick={() => openPaymentConfirmation('split_payment')}
+                  className="py-2.5 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-semibold flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer"
+                  title="Split payment across Cash, Transfer, and/or POS Card"
+                >
+                  <Wallet className="w-4 h-4" />
+                  <span>Multiple</span>
                 </button>
               </div>
 
@@ -3393,7 +3470,161 @@ export const PosPage: React.FC<PosPageProps> = ({
                 </span>
               </div>
 
-              {activePaymentModal === 'cash' ? (
+              {activePaymentModal === 'split_payment' ? (
+                <div className="space-y-3">
+                  <div className="p-3 rounded-lg border border-slate-200 bg-slate-50/70 space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-slate-700">
+                        Deposit Amount Remaining:
+                      </span>
+                      <span
+                        className={`font-mono font-bold tabular-nums ${
+                          splitValidation.isValid
+                            ? 'text-emerald-700'
+                            : 'text-rose-600'
+                        }`}
+                      >
+                        {formatCurrency(
+                          Math.max(0, splitValidation.remainingAmount),
+                          symbol
+                        )}
+                      </span>
+                    </div>
+                    {!splitValidation.isValid ? (
+                      <p className="text-[11px] font-medium text-rose-600">
+                        {splitValidation.remainingAmount < 0
+                          ? `Entered amount exceeds sale total by ${formatCurrency(
+                              Math.abs(splitValidation.remainingAmount),
+                              symbol
+                            )}. Total amount should equal sales amount.`
+                          : 'Total amount should equal sales amount.'}
+                      </p>
+                    ) : (
+                      <p className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>
+                          Balanced ({formatSplitPaymentBreakdown(splitValidation.normalizedSplits, symbol)})
+                        </span>
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="space-y-3 max-h-60 overflow-y-auto pr-0.5">
+                    {splitPaymentRows.map((row, idx) => (
+                      <div
+                        key={row.id}
+                        className="p-3 rounded-lg border border-slate-200 bg-white space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-semibold italic text-slate-600">
+                            Payment {idx + 1}
+                          </span>
+                          {splitPaymentRows.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSplitPaymentRows((prev) =>
+                                  prev.filter((item) => item.id !== row.id)
+                                )
+                              }
+                              className="text-[11px] text-rose-600 hover:text-rose-700 font-semibold flex items-center gap-0.5 cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                              <span>Remove</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-medium text-slate-600 mb-1">
+                            Amount Paid ({symbol})
+                          </label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            placeholder="0"
+                            value={row.amountInput}
+                            onChange={(e) => {
+                              const nextVal = e.target.value;
+                              setSplitPaymentRows((prev) =>
+                                prev.map((item) =>
+                                  item.id === row.id
+                                    ? { ...item, amountInput: nextVal }
+                                    : item
+                                )
+                              );
+                            }}
+                            className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-lg bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                          />
+                        </div>
+
+                        <div>
+                          <span className="block text-xs font-medium text-slate-600 mb-1.5">
+                            Deposited with
+                          </span>
+                          <div className="grid grid-cols-3 gap-2">
+                            {(
+                              [
+                                { value: 'cash', label: 'Cash' },
+                                { value: 'pos_card', label: 'POS Card' },
+                                { value: 'bank_transfer', label: 'Transfer' },
+                              ] as Array<{
+                                value: SinglePaymentMethod;
+                                label: string;
+                              }>
+                            ).map((opt) => {
+                              const selected = row.method === opt.value;
+                              return (
+                                <button
+                                  key={opt.value}
+                                  type="button"
+                                  onClick={() =>
+                                    setSplitPaymentRows((prev) =>
+                                      prev.map((item) =>
+                                        item.id === row.id
+                                          ? { ...item, method: opt.value }
+                                          : item
+                                      )
+                                    )
+                                  }
+                                  className={`py-1.5 px-2 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                                    selected
+                                      ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  <span
+                                    className={`w-3 h-3 rounded-full border flex items-center justify-center ${
+                                      selected
+                                        ? 'border-emerald-600'
+                                        : 'border-slate-300'
+                                    }`}
+                                  >
+                                    {selected && (
+                                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+                                    )}
+                                  </span>
+                                  <span>{opt.label}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleAddSplitPaymentRow}
+                    className="w-full py-2 px-3 rounded-lg border border-dashed border-emerald-400 bg-emerald-50/50 hover:bg-emerald-50 text-emerald-700 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Payment Option</span>
+                  </button>
+                </div>
+              ) : activePaymentModal === 'cash' ? (
                 <div>
                   <label
                     htmlFor="tendered-amount"
@@ -3474,9 +3705,13 @@ export const PosPage: React.FC<PosPageProps> = ({
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                    disabled={
+                      activePaymentModal === 'split_payment' &&
+                      !splitValidation.isValid
+                    }
+                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
                   >
-                    Record Sale
+                    {activePaymentModal === 'split_payment' ? 'Done & Record Sale' : 'Record Sale'}
                   </button>
                 </div>
               </div>
