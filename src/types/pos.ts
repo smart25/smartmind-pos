@@ -214,6 +214,8 @@ export interface Shop {
   logoUrl?: string;
   printerSettings?: ShopPrinterSettings;
   enableTableTabs?: boolean;
+  enableVipSurcharge?: boolean;
+  vipSurchargePercent?: number;
 }
 
 export interface ProductCategory {
@@ -381,6 +383,8 @@ export interface SaleTransaction {
   discountAmount: number;
   taxRatePercent: number;
   taxAmount: number;
+  vipSurchargePercent?: number;
+  vipSurchargeAmount?: number;
   totalAmount: number;
   amountTendered: number;
   changeDue: number;
@@ -522,6 +526,8 @@ export interface Invoice {
   discountAmount: number;
   taxRatePercent: number;
   taxAmount: number;
+  vipSurchargePercent?: number;
+  vipSurchargeAmount?: number;
   totalAmount: number;
 
   // Payments & Balances

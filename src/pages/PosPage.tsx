@@ -102,7 +102,9 @@ interface PosPageProps {
     amountTendered: number,
     paymentReference?: string,
     creditCustomer?: DebtCustomer,
-    paymentSplits?: SplitPaymentEntry[]
+    paymentSplits?: SplitPaymentEntry[],
+    vipSurchargePercent?: number,
+    vipSurchargeAmount?: number
   ) => SaleTransaction;
   onProcessReceiptReturn?: (
     saleId: string,
@@ -494,12 +496,21 @@ export const PosPage: React.FC<PosPageProps> = ({
     [cart]
   );
 
+  const isVipFeatureEnabled = Boolean(shop.enableVipSurcharge);
+  const configuredVipPercent = Math.min(
+    100,
+    Math.max(0, Number(shop.vipSurchargePercent ?? 20))
+  );
+  const activeTabVipPercent =
+    isVipFeatureEnabled && activeTab.isVip ? configuredVipPercent : 0;
+
   const numericDiscount = Math.max(0, parseFloat(discountInput) || 0);
   const totals = calculateCartTotals(
     cart,
     numericDiscount,
     discountMode,
-    shop.taxRatePercent
+    shop.taxRatePercent,
+    activeTabVipPercent
   );
 
   // Credit Sale & Debt Book State
@@ -685,7 +696,10 @@ export const PosPage: React.FC<PosPageProps> = ({
       totals.totalAmount,
       0,
       `CREDIT-${Date.now().toString().slice(-6)}`,
-      selectedCreditCustomer
+      selectedCreditCustomer,
+      undefined,
+      totals.vipSurchargePercent,
+      totals.vipSurchargeAmount
     );
 
     setCompletedReceipt(newReceipt);
@@ -707,6 +721,7 @@ export const PosPage: React.FC<PosPageProps> = ({
         customerNote: '',
         cart: [],
         discountInput: '0',
+        isVip: false,
         status: 'billing',
         pendingPaymentMethod: null,
         amountTenderedInput: '',
@@ -1298,7 +1313,9 @@ export const PosPage: React.FC<PosPageProps> = ({
       finalTendered,
       finalReference,
       undefined,
-      finalSplits
+      finalSplits,
+      totals.vipSurchargePercent,
+      totals.vipSurchargeAmount
     );
 
     setCompletedReceipt(newReceipt);
@@ -1321,6 +1338,7 @@ export const PosPage: React.FC<PosPageProps> = ({
         customerNote: '',
         cart: [],
         discountInput: '0',
+        isVip: false,
         status: 'billing',
         pendingPaymentMethod: null,
         amountTenderedInput: '',
@@ -2116,7 +2134,8 @@ export const PosPage: React.FC<PosPageProps> = ({
                 tab.cart,
                 tabDiscount,
                 tab.discountMode,
-                shop.taxRatePercent
+                shop.taxRatePercent,
+                isVipFeatureEnabled && tab.isVip ? configuredVipPercent : 0
               );
               const isAwaitingPayment =
                 tab.status === 'awaiting_payment' && tab.cart.length > 0;
@@ -2995,6 +3014,45 @@ export const PosPage: React.FC<PosPageProps> = ({
               </div>
             </div>
 
+              {/* One-Tap VIP Section Toggle (per customer/table tab, only when enabled in Shop Settings) */}
+              {isVipFeatureEnabled && (
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateTab((t) => ({ ...t, isVip: !t.isVip }))
+                    }
+                    className={`w-full py-2 px-3 rounded-lg border text-xs font-bold flex items-center justify-between gap-2 transition-all cursor-pointer ${
+                      activeTab.isVip
+                        ? 'bg-purple-600 hover:bg-purple-700 text-white border-purple-700 shadow-xs'
+                        : 'bg-purple-50 hover:bg-purple-100 text-purple-900 border-purple-200'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5">
+                      {activeTab.isVip ? (
+                        <CheckCircle2 className="w-4 h-4 text-white shrink-0" />
+                      ) : (
+                        <Plus className="w-4 h-4 text-purple-700 shrink-0" />
+                      )}
+                      <span>
+                        {activeTab.isVip
+                          ? `VIP Section Active (+${configuredVipPercent}%)`
+                          : `Apply VIP Section (+${configuredVipPercent}%)`}
+                      </span>
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-mono ${
+                        activeTab.isVip
+                          ? 'bg-white/20 text-white'
+                          : 'bg-purple-200/80 text-purple-900'
+                      }`}
+                    >
+                      {activeTab.isVip ? 'VIP ON' : 'REGULAR'}
+                    </span>
+                  </button>
+                </div>
+              )}
+
             {/* Calculation Breakdown */}
             <div className="space-y-1.5 pt-2 border-t border-slate-200/80 text-xs">
               <div className="flex items-center justify-between text-slate-600">
@@ -3009,6 +3067,14 @@ export const PosPage: React.FC<PosPageProps> = ({
                   −{formatCurrency(totals.discountAmount, symbol)}
                 </span>
               </div>
+              {totals.vipSurchargeAmount > 0 && (
+                <div className="flex items-center justify-between text-purple-800 font-semibold">
+                  <span>VIP Charge ({totals.vipSurchargePercent}%)</span>
+                  <span className="font-mono tabular-nums">
+                    +{formatCurrency(totals.vipSurchargeAmount, symbol)}
+                  </span>
+                </div>
+              )}
               {totals.taxAmount > 0 && shop.taxRatePercent > 0 && shop.printVatOnReceipt !== false && (
                 <div className="flex items-center justify-between text-slate-600">
                   <span>VAT / Tax ({shop.taxRatePercent}%)</span>

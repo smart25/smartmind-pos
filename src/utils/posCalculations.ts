@@ -36,6 +36,8 @@ export interface CartCalculationResult {
   discountAmount: number;
   taxableAmount: number;
   taxAmount: number;
+  vipSurchargePercent: number;
+  vipSurchargeAmount: number;
   totalAmount: number;
 }
 
@@ -964,6 +966,8 @@ export interface CreateShopInput {
   managerName?: string;
   taxRatePercent?: number;
   enableTableTabs?: boolean;
+  enableVipSurcharge?: boolean;
+  vipSurchargePercent?: number;
 }
 
 /**
@@ -1335,7 +1339,8 @@ export function calculateCartTotals(
   items: CartItem[],
   discountInput: number,
   discountMode: 'percent' | 'fixed',
-  taxRatePercent: number
+  taxRatePercent: number,
+  vipSurchargePercent = 0
 ): CartCalculationResult {
   const itemCount = items.reduce((sum, item) => sum + item.quantity, 0);
   const uniqueLines = items.length;
@@ -1367,7 +1372,13 @@ export function calculateCartTotals(
   const taxableAmount = Math.round(taxableRaw * discountRatio * 100) / 100;
   const safeTaxRate = Math.max(0, taxRatePercent);
   const taxAmount = Math.round(((taxableAmount * safeTaxRate) / 100) * 100) / 100;
-  const totalAmount = Math.round((netSubtotal + taxAmount) * 100) / 100;
+  const safeVipRate = Math.min(Math.max(Number(vipSurchargePercent) || 0, 0), 100);
+  const vipSurchargeAmount =
+    safeVipRate > 0
+      ? Math.round(((netSubtotal * safeVipRate) / 100) * 100) / 100
+      : 0;
+  const totalAmount =
+    Math.round((netSubtotal + taxAmount + vipSurchargeAmount) * 100) / 100;
 
   return {
     itemCount,
@@ -1376,6 +1387,8 @@ export function calculateCartTotals(
     discountAmount,
     taxableAmount,
     taxAmount,
+    vipSurchargePercent: safeVipRate,
+    vipSurchargeAmount,
     totalAmount,
   };
 }
@@ -2407,6 +2420,7 @@ export interface PosCustomerTab {
   cart: CartItem[];
   discountInput: string;
   discountMode: 'percent' | 'fixed';
+  isVip?: boolean;
   status: 'billing' | 'awaiting_payment' | 'table_active';
   pendingPaymentMethod: PaymentMethod | null;
   amountTenderedInput: string;

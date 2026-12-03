@@ -605,6 +605,8 @@ export interface SyncPosSalePayload {
   discount_amount_kobo: number;
   tax_rate_percent: number;
   tax_amount_kobo: number;
+  vip_surcharge_percent?: number;
+  vip_surcharge_amount_kobo?: number;
   total_amount_kobo: number;
   amount_tendered_kobo: number;
   change_due_kobo: number;
@@ -2723,17 +2725,21 @@ if (isPlatformAdmin) {
         computedSubtotalKobo += line.line_total_kobo;
       }
 
+      const vipSurchargeAmountKobo = Number(sale.vip_surcharge_amount_kobo || 0);
       const expectedTotalKobo =
         computedSubtotalKobo -
         Number(sale.discount_amount_kobo || 0) +
-        Number(sale.tax_amount_kobo || 0);
+        Number(sale.tax_amount_kobo || 0) +
+        vipSurchargeAmountKobo;
 
       if (
         sale.subtotal_kobo !== computedSubtotalKobo ||
         sale.total_amount_kobo !== expectedTotalKobo ||
         sale.total_amount_kobo < 0 ||
         sale.discount_amount_kobo < 0 ||
-        sale.tax_amount_kobo < 0
+        sale.tax_amount_kobo < 0 ||
+        vipSurchargeAmountKobo < 0 ||
+        !Number.isInteger(vipSurchargeAmountKobo)
       ) {
         const reason = `Sale monetary total mismatch: expected subtotal=${computedSubtotalKobo}, total=${expectedTotalKobo}, received subtotal=${sale.subtotal_kobo}, total=${sale.total_amount_kobo}.`;
         return recordSyncConflictInTransaction(
@@ -2863,6 +2869,15 @@ if (isPlatformAdmin) {
         discountAmountKobo: sale.discount_amount_kobo,
         taxRatePercent: sale.tax_rate_percent,
         taxAmountKobo: sale.tax_amount_kobo,
+        ...(vipSurchargeAmountKobo > 0
+          ? {
+              vipSurchargePercent: Math.min(
+                100,
+                Math.max(0, Number(sale.vip_surcharge_percent || 0))
+              ),
+              vipSurchargeAmountKobo,
+            }
+          : {}),
         totalAmountKobo: sale.total_amount_kobo,
         amountTenderedKobo: sale.amount_tendered_kobo,
         changeDueKobo: sale.change_due_kobo,

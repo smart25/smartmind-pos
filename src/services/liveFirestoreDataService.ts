@@ -1685,6 +1685,10 @@ export class FirestoreCloudStoreProvider implements LiveCloudStoreProvider {
         typeof d.enableTableTabs === 'boolean'
           ? d.enableTableTabs
           : d.category === 'Bar & Lounge',
+      enableVipSurcharge:
+        typeof d.enableVipSurcharge === 'boolean' ? d.enableVipSurcharge : false,
+      vipSurchargePercent:
+        typeof d.vipSurchargePercent === 'number' ? d.vipSurchargePercent : 20,
       createdAt: d.createdAt || new Date().toISOString(),
       pendingSyncCount: 0,
       lastSyncedAt: d.updatedAt || 'Cloud Synced',
@@ -1964,6 +1968,14 @@ export class FirestoreCloudStoreProvider implements LiveCloudStoreProvider {
           discountAmount: fromMinorUnits(Number(d.discountAmountKobo || 0)),
           taxRatePercent: Number(d.taxRatePercent || 0),
           taxAmount: fromMinorUnits(Number(d.taxAmountKobo || 0)),
+          ...(Number(d.vipSurchargeAmountKobo || 0) > 0
+            ? {
+                vipSurchargePercent: Number(d.vipSurchargePercent || 0),
+                vipSurchargeAmount: fromMinorUnits(
+                  Number(d.vipSurchargeAmountKobo || 0)
+                ),
+              }
+            : {}),
           totalAmount: fromMinorUnits(Number(d.totalAmountKobo || 0)),
           amountTendered: fromMinorUnits(Number(d.amountTenderedKobo || 0)),
           changeDue: fromMinorUnits(Number(d.changeDueKobo || 0)),
@@ -2480,6 +2492,12 @@ export class FirestoreCloudStoreProvider implements LiveCloudStoreProvider {
       payload.description = shop.description.slice(0, 300);
     if (typeof shop.enableTableTabs === 'boolean') {
       payload.enableTableTabs = shop.enableTableTabs;
+    }
+    if (typeof shop.enableVipSurcharge === 'boolean') {
+      payload.enableVipSurcharge = shop.enableVipSurcharge;
+    }
+    if (typeof shop.vipSurchargePercent === 'number') {
+      payload.vipSurchargePercent = Math.min(100, Math.max(0, shop.vipSurchargePercent));
     }
 
     await setDoc(shopRef, payload);
@@ -5738,6 +5756,7 @@ export class LiveFirestoreDataService {
     const subtotalKobo = toMinorUnits(sale.subtotal || 0);
     const discountAmountKobo = toMinorUnits(sale.discountAmount || 0);
     const taxAmountKobo = toMinorUnits(sale.taxAmount || 0);
+    const vipSurchargeAmountKobo = toMinorUnits(sale.vipSurchargeAmount || 0);
     const totalAmountKobo = toMinorUnits(sale.totalAmount || 0);
     const amountTenderedKobo = toMinorUnits(sale.amountTendered || 0);
     const changeDueKobo = toMinorUnits(sale.changeDue || 0);
@@ -5747,7 +5766,9 @@ export class LiveFirestoreDataService {
       discountAmountKobo < 0 ||
       discountAmountKobo > subtotalKobo ||
       taxAmountKobo < 0 ||
-      subtotalKobo - discountAmountKobo + taxAmountKobo !== totalAmountKobo ||
+      vipSurchargeAmountKobo < 0 ||
+      subtotalKobo - discountAmountKobo + taxAmountKobo + vipSurchargeAmountKobo !==
+        totalAmountKobo ||
       totalAmountKobo <= 0
     ) {
       throw new Error(
@@ -5783,6 +5804,12 @@ export class LiveFirestoreDataService {
       discount_amount_kobo: discountAmountKobo,
       tax_rate_percent: Number(sale.taxRatePercent || 0),
       tax_amount_kobo: taxAmountKobo,
+      ...(vipSurchargeAmountKobo > 0
+        ? {
+            vip_surcharge_percent: Number(sale.vipSurchargePercent || 0),
+            vip_surcharge_amount_kobo: vipSurchargeAmountKobo,
+          }
+        : {}),
       total_amount_kobo: totalAmountKobo,
       amount_tendered_kobo: amountTenderedKobo,
       change_due_kobo: changeDueKobo,

@@ -1212,6 +1212,14 @@ export const SalesHistoryPage: React.FC<SalesHistoryPageProps> = ({
                     −{formatCurrency(selectedSale.discountAmount, symbol)}
                   </span>
                 </div>
+                {(selectedSale.vipSurchargeAmount || 0) > 0 && (
+                  <div className="flex justify-between text-purple-800 font-semibold">
+                    <span>VIP Charge ({selectedSale.vipSurchargePercent || 0}%)</span>
+                    <span className="font-mono tabular-nums">
+                      +{formatCurrency(selectedSale.vipSurchargeAmount || 0, symbol)}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between text-slate-600">
                   <span>VAT / Tax ({selectedSale.taxRatePercent}%)</span>
                   <span className="font-mono tabular-nums">

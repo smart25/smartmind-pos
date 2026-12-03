@@ -218,7 +218,7 @@ export const ShopSelectionPage: React.FC<ShopSelectionPageProps> = ({
       onSelectShop(created.id);
     } else {
       setFeedbackBanner(
-        `Created shop "${created.name}" (${created.code} Â· ID: ${created.id}) under ${business.name}. Click "Enter Shop" to open its POS workspace.`
+        `Created shop "${created.name}" (${created.code} · ID: ${created.id}) under ${business.name}. Click "Enter Shop" to open its POS workspace.`
       );
     }
   };
@@ -239,7 +239,7 @@ export const ShopSelectionPage: React.FC<ShopSelectionPageProps> = ({
   const formatUserRoleOption = (u: User) => {
     if (u.role === 'business_owner') {
       const count = businessShops.length;
-      return `${u.fullName} â€” Owner (${count} shop${count === 1 ? '' : 's'})`;
+      return `${u.fullName} — Owner (${count} shop${count === 1 ? '' : 's'})`;
     }
     return `${u.fullName} (${u.assignedShopIds.length} shop${
       u.assignedShopIds.length === 1 ? '' : 's'
@@ -304,11 +304,11 @@ export const ShopSelectionPage: React.FC<ShopSelectionPageProps> = ({
               <div>
                 <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                   <span>Associated Business Account</span>
-                  <span aria-hidden="true">Â·</span>
+                  <span aria-hidden="true">·</span>
                   <span className="font-mono text-slate-700">
                     ID: {business.id}
                   </span>
-                  <span aria-hidden="true">Â·</span>
+                  <span aria-hidden="true">·</span>
                   <span className="font-mono text-slate-700">
                     {business.registrationNumber}
                   </span>
@@ -317,7 +317,7 @@ export const ShopSelectionPage: React.FC<ShopSelectionPageProps> = ({
                   {business.name}
                 </h1>
                 <p className="text-xs text-slate-500 mt-1">
-                  {business.legalName} Â· {business.headquartersAddress}
+                  {business.legalName} · {business.headquartersAddress}
                 </p>
               </div>
             </div>
@@ -330,7 +330,7 @@ export const ShopSelectionPage: React.FC<ShopSelectionPageProps> = ({
                   <span>Signed in as: {currentUser.fullName}</span>
                 </div>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  {currentUser.roleLabel} Â· Owner: {business.ownerName}
+                  {currentUser.roleLabel} · Owner: {business.ownerName}
                 </p>
               </div>
 
@@ -532,7 +532,7 @@ export const ShopSelectionPage: React.FC<ShopSelectionPageProps> = ({
                   ? 'Switch to the Platform Administrator role to re-activate this business.'
                   : canCreateShops && !simulateEmptyState
                   ? `Each shop created under ${business.name} (${business.id}) receives its own isolated inventory, categories, units of measurement, and sales ledger.`
-                  : `Please contact the Business Owner (${business.ownerName} Â· ${business.ownerEmail}) to assign your shop permissions.`}
+                  : `Please contact the Business Owner (${business.ownerName} · ${business.ownerEmail}) to assign your shop permissions.`}
               </p>
 
               <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
@@ -603,7 +603,7 @@ export const ShopSelectionPage: React.FC<ShopSelectionPageProps> = ({
                     <div>
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <span className="font-mono font-semibold text-slate-700">
-                          {shop.code} Â· {shop.category}
+                          {shop.code} · {shop.category}
                         </span>
                         <span className={`font-semibold ${statusColor}`}>
                           {statusLabel}
@@ -634,7 +634,7 @@ export const ShopSelectionPage: React.FC<ShopSelectionPageProps> = ({
                             <strong className="font-mono">
                               {shop.terminalId}
                             </strong>{' '}
-                            Â· Manager: {shop.managerName}
+                            · Manager: {shop.managerName}
                           </span>
                         </p>
                         <p className="flex items-center gap-2">

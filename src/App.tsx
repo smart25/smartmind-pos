@@ -2979,6 +2979,11 @@ useEffect(() => {
         typeof input.enableTableTabs === 'boolean'
           ? input.enableTableTabs
           : input.category === 'Bar & Lounge',
+      enableVipSurcharge: Boolean(input.enableVipSurcharge ?? false),
+      vipSurchargePercent:
+        typeof input.vipSurchargePercent === 'number'
+          ? Math.min(100, Math.max(0, input.vipSurchargePercent))
+          : 20,
       locationCity: input.locationCity?.trim() || targetBusiness.headquartersAddress || 'Lagos',
       address: input.address.trim(),
       phone: input.phone.trim() || targetBusiness.primaryPhone || '+2348000000000',
@@ -3107,6 +3112,14 @@ useEffect(() => {
           : input.category !== undefined
             ? input.category === 'Bar & Lounge'
             : existingShop.enableTableTabs,
+      enableVipSurcharge:
+        typeof input.enableVipSurcharge === 'boolean'
+          ? input.enableVipSurcharge
+          : existingShop.enableVipSurcharge,
+      vipSurchargePercent:
+        typeof input.vipSurchargePercent === 'number'
+          ? Math.min(100, Math.max(0, input.vipSurchargePercent))
+          : existingShop.vipSurchargePercent,
     };
 
     setShops((prev) =>
@@ -3557,7 +3570,9 @@ useEffect(() => {
     amountTendered: number,
     paymentReference?: string,
     creditCustomer?: DebtCustomer,
-    paymentSplits?: import('./types/pos').SplitPaymentEntry[]
+    paymentSplits?: import('./types/pos').SplitPaymentEntry[],
+    vipSurchargePercent?: number,
+    vipSurchargeAmount?: number
   ): SaleTransaction => {
     if (!activeShop) {
       throw new Error('No active shop selected');
@@ -3606,6 +3621,12 @@ useEffect(() => {
       discountAmount,
       taxRatePercent: activeShop.taxRatePercent,
       taxAmount,
+      ...(vipSurchargeAmount && vipSurchargeAmount > 0
+        ? {
+            vipSurchargePercent: vipSurchargePercent ?? activeShop.vipSurchargePercent ?? 20,
+            vipSurchargeAmount,
+          }
+        : {}),
       totalAmount,
       amountTendered: effectiveTendered,
       changeDue: effectiveChangeDue,
@@ -4700,6 +4721,8 @@ useEffect(() => {
         | 'receiptFooterNote'
         | 'printerSettings'
         | 'enableTableTabs'
+        | 'enableVipSurcharge'
+        | 'vipSurchargePercent'
       >
     >
   ) => {

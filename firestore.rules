@@ -299,7 +299,7 @@ service cloud.firestore {
         'status', 'terminalId', 'taxRatePercent',
         'receiptHeaderNote', 'receiptFooterNote',
         'vatEnabled', 'printVatOnReceipt', 'description',
-        'enableTableTabs',
+        'enableTableTabs', 'enableVipSurcharge', 'vipSurchargePercent',
         'schemaVersion', 'createdAt', 'updatedAt'
       ];
       return data.keys().hasAll(requiredFields) &&
@@ -326,6 +326,8 @@ service cloud.firestore {
         (!('printVatOnReceipt' in data) || data.printVatOnReceipt is bool) &&
         (!('description' in data) || (data.description is string && data.description.size() <= 400)) &&
         (!('enableTableTabs' in data) || data.enableTableTabs is bool) &&
+        (!('enableVipSurcharge' in data) || data.enableVipSurcharge is bool) &&
+        (!('vipSurchargePercent' in data) || (data.vipSurchargePercent is number && data.vipSurchargePercent >= 0 && data.vipSurchargePercent <= 100)) &&
         data.schemaVersion is int && data.schemaVersion >= 1 &&
         data.createdAt is string && data.createdAt.size() <= 50 &&
         data.updatedAt is string && data.updatedAt.size() <= 50;
@@ -415,14 +417,17 @@ service cloud.firestore {
       let allowedFields = [
         'id', 'shopId', 'businessId', 'receiptNumber', 'terminalId',
         'cashierUserId', 'cashierName', 'subtotalKobo', 'discountAmountKobo',
-        'taxRatePercent', 'taxAmountKobo', 'totalAmountKobo',
+        'taxRatePercent', 'taxAmountKobo', 'vipSurchargePercent', 'vipSurchargeAmountKobo',
+        'totalAmountKobo',
         'amountTenderedKobo', 'changeDueKobo', 'paymentMethod', 'paymentReference',
         'status', 'idempotencyKey', 'syncAckId', 'schemaVersion', 'createdAt', 'syncedAt'
       ];
       return data.keys().hasOnly(allowedFields) &&
-        data.size() >= 20 && data.size() <= 22 &&
+        data.size() >= 20 && data.size() <= 24 &&
         (!('syncAckId' in data) || (data.syncAckId is string && data.syncAckId.size() <= 128)) &&
         (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 256)) &&
+        (!('vipSurchargePercent' in data) || (data.vipSurchargePercent is number && data.vipSurchargePercent >= 0 && data.vipSurchargePercent <= 100)) &&
+        (!('vipSurchargeAmountKobo' in data) || (data.vipSurchargeAmountKobo is int && data.vipSurchargeAmountKobo >= 0)) &&
         data.id == saleId &&
         data.shopId == shopId &&
         data.businessId == businessId &&
@@ -438,7 +443,7 @@ service cloud.firestore {
         data.taxRatePercent is number && data.taxRatePercent >= 0 && data.taxRatePercent <= 100 &&
         data.taxAmountKobo is int && data.taxAmountKobo >= 0 &&
         data.totalAmountKobo is int && data.totalAmountKobo >= 0 &&
-        data.subtotalKobo - data.discountAmountKobo + data.taxAmountKobo == data.totalAmountKobo &&
+        (data.subtotalKobo - data.discountAmountKobo + data.taxAmountKobo + ('vipSurchargeAmountKobo' in data ? data.vipSurchargeAmountKobo : 0)) == data.totalAmountKobo &&
         data.amountTenderedKobo is int && data.amountTenderedKobo >= 0 &&
         data.changeDueKobo is int && data.changeDueKobo >= 0 &&
         data.paymentMethod is string && data.paymentMethod.size() >= 2 && data.paymentMethod.size() <= 40 &&

@@ -80,6 +80,8 @@ interface SettingsPageProps {
         | 'receiptFooterNote'
         | 'printerSettings'
         | 'enableTableTabs'
+        | 'enableVipSurcharge'
+        | 'vipSurchargePercent'
       >
     >
   ) => void;
@@ -178,6 +180,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       activeShop.category === 'Bar & Lounge'
     );
   });
+  const [enableVipSurcharge, setEnableVipSurcharge] = useState<boolean>(() =>
+    Boolean(activeShop.enableVipSurcharge ?? false)
+  );
+  const [vipSurchargePercentInput, setVipSurchargePercentInput] =
+    useState<string>(() => String(activeShop.vipSurchargePercent ?? 20));
   const [selectedCurrencyCode, setSelectedCurrencyCode] = useState<string>(
     business.currencyCode || BASE_CURRENCY_CODE
   );
@@ -243,7 +250,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         activeShop.category === 'Bar & Lounge'
       )
     );
-  }, [activeShop.id, activeShop.enableTableTabs, activeShop.category]);
+    setEnableVipSurcharge(Boolean(activeShop.enableVipSurcharge ?? false));
+    setVipSurchargePercentInput(String(activeShop.vipSurchargePercent ?? 20));
+  }, [
+    activeShop.id,
+    activeShop.enableTableTabs,
+    activeShop.enableVipSurcharge,
+    activeShop.vipSurchargePercent,
+    activeShop.category,
+  ]);
 
   useEffect(() => {
     setSelectedCurrencyCode(business.currencyCode || BASE_CURRENCY_CODE);
@@ -876,6 +891,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     e.preventDefault();
     const parsedTax = parseFloat(shopTaxInput) || 0;
     const finalTaxRate = vatEnabled ? Math.max(0, parsedTax) : 0;
+    const parsedVipPercent = Math.min(
+      100,
+      Math.max(0, parseFloat(vipSurchargePercentInput) || 0)
+    );
     onUpdateShopSettings(activeShop.id, {
       name: shopNameInput.trim() || activeShop.name,
       phone: shopPhoneInput.trim() || activeShop.phone,
@@ -884,6 +903,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       printVatOnReceipt: vatEnabled ? printVatOnReceipt : false,
       receiptFooterNote: shopFooterInput.trim(),
       enableTableTabs,
+      enableVipSurcharge,
+      vipSurchargePercent: parsedVipPercent,
     });
     const option = getCurrencyOptionByCode(selectedCurrencyCode);
     onUpdateBusinessCurrency(business.id, option.code);
@@ -1458,6 +1479,86 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                       </button>
                     </div>
                   </div>
+                </div>
+
+                {/* VIP Section Surcharge Setting */}
+                <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-slate-800 text-sm">
+                          VIP Section Surcharge
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                            enableVipSurcharge
+                              ? 'bg-purple-100 text-purple-900 border border-purple-300'
+                              : 'bg-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {enableVipSurcharge
+                            ? `Enabled (+${parseFloat(vipSurchargePercentInput) || 0}%)`
+                            : 'Disabled'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {enableVipSurcharge
+                          ? 'Cashiers see a one-tap VIP button in the POS cart that automatically adds the configured percentage surcharge to that customer/table order.'
+                          : 'Turn on for restaurants, bars, or lounges that charge a VIP section percentage surcharge.'}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setEnableVipSurcharge(false)}
+                        className={`px-3.5 py-1.5 rounded-lg font-semibold text-xs transition-colors cursor-pointer ${
+                          !enableVipSurcharge
+                            ? 'bg-slate-800 text-white shadow-xs'
+                            : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        Off
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEnableVipSurcharge(true)}
+                        className={`px-3.5 py-1.5 rounded-lg font-semibold text-xs transition-colors cursor-pointer ${
+                          enableVipSurcharge
+                            ? 'bg-purple-600 text-white shadow-xs'
+                            : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        Enable VIP
+                      </button>
+                    </div>
+                  </div>
+
+                  {enableVipSurcharge && (
+                    <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center gap-3">
+                      <label
+                        htmlFor="shop-vip-percent"
+                        className="text-xs font-semibold text-slate-700"
+                      >
+                        VIP Surcharge Percentage (%):
+                      </label>
+                      <input
+                        id="shop-vip-percent"
+                        type="number"
+                        min={0}
+                        max={100}
+                        step="0.5"
+                        value={vipSurchargePercentInput}
+                        onChange={(e) =>
+                          setVipSurchargePercentInput(e.target.value)
+                        }
+                        className="w-24 px-3 py-1.5 font-mono text-sm border border-purple-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-purple-500"
+                      />
+                      <span className="text-[11px] text-slate-500">
+                        e.g. 20 adds +20% as a separate &ldquo;VIP Charge (20%)&rdquo; line on VIP orders &amp; receipts.
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
 

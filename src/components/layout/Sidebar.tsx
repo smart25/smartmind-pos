@@ -355,7 +355,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 if (isMobileDrawer) onCloseMobile();
               }}
               aria-label={`Switch shop from ${activeShop.name}`}
-              title={`${activeShop.name} (${activeShop.code}) â€” Click to switch shop`}
+              title={`${activeShop.name} (${activeShop.code}) — Click to switch shop`}
               className="w-full flex items-center justify-center p-2 rounded-lg bg-slate-800/90 hover:bg-slate-800 text-emerald-400 transition-colors"
             >
               <Store className="w-4 h-4" />
@@ -432,7 +432,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   aria-current={isItemOrSubActive ? 'page' : undefined}
                   title={
                     hasSubItems
-                      ? `${item.label} (${visibleSubItems.map((s) => s.label).join(' Â· ')})`
+                      ? `${item.label} (${visibleSubItems.map((s) => s.label).join(' · ')})`
                       : item.label
                   }
                   className={`w-full flex items-center justify-center px-2 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${

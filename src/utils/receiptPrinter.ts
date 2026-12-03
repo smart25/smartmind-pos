@@ -188,6 +188,11 @@ export function generateSaleReceiptHtml(options: {
         <td colspan="3" class="right">Discount:</td>
         <td class="right">-${formatCurrency(sale.discountAmount, symbol)}</td>
       </tr>` : ''}
+      ${(sale.vipSurchargeAmount || 0) > 0 ? `
+      <tr>
+        <td colspan="3" class="right">VIP Charge (${sale.vipSurchargePercent || 0}%):</td>
+        <td class="right">${formatCurrency(sale.vipSurchargeAmount || 0, symbol)}</td>
+      </tr>` : ''}
       ${sale.taxAmount > 0 && shop.printVatOnReceipt !== false && (sale.taxRatePercent || 0) > 0 ? `
       <tr>
         <td colspan="3" class="right">Tax / VAT (${sale.taxRatePercent}%):</td>
@@ -394,6 +399,11 @@ export function generateSaleReceiptHtml(options: {
     <tr>
       <td>Discount:</td>
       <td class="right">-${formatCurrency(sale.discountAmount, symbol)}</td>
+    </tr>` : ''}
+    ${(sale.vipSurchargeAmount || 0) > 0 ? `
+    <tr>
+      <td>VIP Charge (${sale.vipSurchargePercent || 0}%):</td>
+      <td class="right">${formatCurrency(sale.vipSurchargeAmount || 0, symbol)}</td>
     </tr>` : ''}
     ${sale.taxAmount > 0 && shop.printVatOnReceipt !== false && (sale.taxRatePercent || 0) > 0 ? `
     <tr>

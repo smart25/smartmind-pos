@@ -47,6 +47,7 @@ import {
   formatSplitPaymentBreakdown,
   extractSalePaymentSplits,
   getSaleAmountForPaymentFilter,
+  calculateCartTotals,
 } from './posCalculations';
 import {
   User,
@@ -2181,6 +2182,45 @@ test('Multiple / Split Payment validation and breakdown formatting', () => {
   assert.equal(summary.posTotal, 0);
   assert.equal(summary.splitTotal, 0);
   assert.equal(summary.totalSales, 10000);
+});
+
+test('VIP Section Surcharge adds configured percentage separately to cart total', () => {
+  const sampleCart = [
+    {
+      product: {
+        id: 'prod-vip-1',
+        shopId: 'shop-1',
+        businessId: 'biz-1',
+        categoryId: 'cat-1',
+        categoryName: 'Food',
+        sku: 'FOOD-01',
+        barcode: '2001234567890',
+        name: 'Grilled Fish Platter',
+        unit: 'Plate',
+        costPrice: 6000,
+        sellingPrice: 10000,
+        stockQuantity: 10,
+        reorderLevel: 2,
+        isActive: true,
+        updatedAt: '2026-12-03',
+      },
+      quantity: 1,
+    },
+  ];
+
+  // Regular order (VIP off -> 0% surcharge)
+  const regularTotals = calculateCartTotals(sampleCart, 0, 'fixed', 0, 0);
+  assert.equal(regularTotals.subtotal, 10000);
+  assert.equal(regularTotals.vipSurchargePercent, 0);
+  assert.equal(regularTotals.vipSurchargeAmount, 0);
+  assert.equal(regularTotals.totalAmount, 10000);
+
+  // VIP order (20% surcharge -> +2,000 -> 12,000 total)
+  const vipTotals = calculateCartTotals(sampleCart, 0, 'fixed', 0, 20);
+  assert.equal(vipTotals.subtotal, 10000);
+  assert.equal(vipTotals.vipSurchargePercent, 20);
+  assert.equal(vipTotals.vipSurchargeAmount, 2000);
+  assert.equal(vipTotals.totalAmount, 12000);
 });
 
 
