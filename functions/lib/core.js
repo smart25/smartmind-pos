@@ -950,10 +950,12 @@ async function executeProvisionBusinessAndPrimaryOwner(dbDriver, authDirectory, 
         if (existingIdempotencyDoc) {
             const existingBiz = await tx.getDoc(`businesses/${existingIdempotencyDoc.businessId}`);
             const existingOwner = await tx.getDoc(`users/${existingIdempotencyDoc.ownerUserId}`);
-            const existingShop = await tx.getDoc(`businesses/${existingIdempotencyDoc.businessId}/shops/${existingIdempotencyDoc.firstShopId}`);
+            const existingShop = existingIdempotencyDoc.firstShopId
+                ? await tx.getDoc(`businesses/${existingIdempotencyDoc.businessId}/shops/${existingIdempotencyDoc.firstShopId}`)
+                : null;
             if (existingBiz &&
                 existingOwner &&
-                existingShop &&
+                (!existingIdempotencyDoc.firstShopId || existingShop) &&
                 !isSyntheticServerOwnerId(existingOwner.id)) {
                 return {
                     status: 'idempotent_replay',
@@ -962,7 +964,7 @@ async function executeProvisionBusinessAndPrimaryOwner(dbDriver, authDirectory, 
                     databaseId: dbDriver.databaseId,
                     business: existingBiz,
                     primaryOwner: existingOwner,
-                    firstShop: existingShop,
+                    ...(existingShop ? { firstShop: existingShop } : {}),
                 };
             }
         }
@@ -1000,14 +1002,20 @@ async function executeProvisionBusinessAndPrimaryOwner(dbDriver, authDirectory, 
             .toUpperCase()
             .replace(/[^A-Z0-9]/g, '')
             .slice(0, 3) || 'SHP';
-        const firstShopId = input.initialShopId && isValidEntityId(input.initialShopId)
-            ? input.initialShopId
-            : `shop-live-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const shouldCreateInitialShop = Boolean((typeof input.initialShopName === 'string' &&
+            input.initialShopName.trim().length > 0) ||
+            (typeof input.initialShopId === 'string' &&
+                isValidEntityId(input.initialShopId)));
+        const firstShopId = shouldCreateInitialShop
+            ? input.initialShopId && isValidEntityId(input.initialShopId)
+                ? input.initialShopId
+                : `shop-live-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+            : null;
         const firstShopCode = (input.initialShopCode || `${prefix}-01`)
             .trim()
             .toUpperCase()
             .slice(0, 30);
-        const firstShopName = (input.initialShopName || `${cleanBusinessName} â€” Main Branch`)
+        const firstShopName = (input.initialShopName || `${cleanBusinessName} — Main Branch`)
             .trim()
             .slice(0, 140);
         const firstShopCategory = (input.initialShopCategory || 'Supermarket')
@@ -1044,7 +1052,7 @@ async function executeProvisionBusinessAndPrimaryOwner(dbDriver, authDirectory, 
             primaryPhone: cleanPhone,
             headquartersAddress: cleanAddress,
             currencyCode: (input.currencyCode || 'NGN').trim().slice(0, 3),
-            currencySymbol: (input.currencySymbol || 'â‚¦').trim().slice(0, 5),
+            currencySymbol: (input.currencySymbol || '₦').trim().slice(0, 5),
             defaultTaxRatePercent: taxRate,
             status: 'active',
             ...(input.notes ? { notes: input.notes.trim().slice(0, 500) } : {}),
@@ -1052,25 +1060,27 @@ async function executeProvisionBusinessAndPrimaryOwner(dbDriver, authDirectory, 
             createdAt: nowIso,
             updatedAt: nowIso,
         };
-        const firstShopDoc = {
-            id: firstShopId,
-            businessId,
-            code: firstShopCode,
-            name: firstShopName,
-            category: firstShopCategory,
-            locationCity: firstShopCity,
-            address: firstShopAddress,
-            phone: firstShopPhone,
-            managerName: cleanOwnerName,
-            status: 'active',
-            terminalId: `TERM-${firstShopCode.replace(/[^A-Z0-9]/g, '')}`,
-            taxRatePercent: taxRate,
-            receiptHeaderNote: `${firstShopName} — Official Receipt`,
-            receiptFooterNote: 'Thank you for your patronage',
-            schemaVersion: 6,
-            createdAt: nowIso,
-            updatedAt: nowIso,
-        };
+        const firstShopDoc = shouldCreateInitialShop && firstShopId
+            ? {
+                id: firstShopId,
+                businessId,
+                code: firstShopCode,
+                name: firstShopName,
+                category: firstShopCategory,
+                locationCity: firstShopCity,
+                address: firstShopAddress,
+                phone: firstShopPhone,
+                managerName: cleanOwnerName,
+                status: 'active',
+                terminalId: `TERM-${firstShopCode.replace(/[^A-Z0-9]/g, '')}`,
+                taxRatePercent: taxRate,
+                receiptHeaderNote: `${firstShopName} — Official Receipt`,
+                receiptFooterNote: 'Thank you for your patronage',
+                schemaVersion: 6,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+            }
+            : null;
         const primaryOwnerDoc = {
             id: finalOwnerUid,
             businessId,
@@ -1079,7 +1089,7 @@ async function executeProvisionBusinessAndPrimaryOwner(dbDriver, authDirectory, 
             fullName: cleanOwnerName,
             role: 'business_owner',
             roleLabel: `Business Owner (${cleanBusinessName})`.slice(0, 100),
-            assignedShopIds: [firstShopId],
+            assignedShopIds: firstShopId ? [firstShopId] : [],
             permissions: [...exports.DEFAULT_BUSINESS_OWNER_PERMISSIONS],
             status: 'active',
             authUidLinked: true,
@@ -1096,7 +1106,7 @@ async function executeProvisionBusinessAndPrimaryOwner(dbDriver, authDirectory, 
             businessId,
             ownerUserId: finalOwnerUid,
             ownerEmail: cleanOwnerEmail,
-            firstShopId,
+            ...(firstShopId ? { firstShopId } : {}),
             provisionedByUid: verifiedAuth.uid,
             schemaVersion: 6,
             createdAt: nowIso,
@@ -1105,7 +1115,7 @@ async function executeProvisionBusinessAndPrimaryOwner(dbDriver, authDirectory, 
         const auditEventDoc = {
             id: auditEventId,
             businessId,
-            shopId: firstShopId,
+            shopId: firstShopId || 'business-level',
             userId: verifiedAuth.uid,
             userName: String(callerAdmin.fullName || 'Platform Administrator').slice(0, 120),
             action: 'business_and_primary_owner_provisioned',
@@ -1122,7 +1132,9 @@ async function executeProvisionBusinessAndPrimaryOwner(dbDriver, authDirectory, 
             createdAt: nowIso,
         };
         tx.setDoc(`businesses/${businessId}`, businessDoc);
-        tx.setDoc(`businesses/${businessId}/shops/${firstShopId}`, firstShopDoc);
+        if (firstShopDoc && firstShopId) {
+            tx.setDoc(`businesses/${businessId}/shops/${firstShopId}`, firstShopDoc);
+        }
         tx.setDoc(`users/${finalOwnerUid}`, primaryOwnerDoc);
         tx.setDoc(idempotencyDocPath, idempotencyRecord);
         tx.setDoc(`businesses/${businessId}/audit_events/${auditEventId}`, auditEventDoc);
@@ -1133,7 +1145,7 @@ async function executeProvisionBusinessAndPrimaryOwner(dbDriver, authDirectory, 
             databaseId: dbDriver.databaseId,
             business: businessDoc,
             primaryOwner: primaryOwnerDoc,
-            firstShop: firstShopDoc,
+            ...(firstShopDoc ? { firstShop: firstShopDoc } : {}),
         };
     });
 }
