@@ -860,15 +860,36 @@ async function executeProvisionBusinessAndPrimaryOwner(dbDriver, authDirectory, 
     let authAccountCreated = false;
     let authEmailVerified = false;
     let authDisabled = false;
+    const cleanOwnerPassword = typeof input.ownerPassword === 'string' &&
+        input.ownerPassword.trim().length > 0
+        ? input.ownerPassword.trim()
+        : undefined;
+    if (cleanOwnerPassword && cleanOwnerPassword.length < 6) {
+        throw new Error('INVALID_ARGUMENT: Business Owner password must be at least 6 characters.');
+    }
     if (authDirectory) {
         const byEmail = await authDirectory.getUserByEmail(cleanOwnerEmail);
         if (byEmail) {
             if (clientSuppliedOwnerUid && clientSuppliedOwnerUid !== byEmail.uid) {
                 throw new Error(`PERMISSION_DENIED: Client-supplied ownerUid "${clientSuppliedOwnerUid}" does not match the authenticated Firebase user UID for "${cleanOwnerEmail}".`);
             }
-            authResolvedOwnerUid = byEmail.uid;
-            authEmailVerified = Boolean(byEmail.emailVerified);
-            authDisabled = Boolean(byEmail.disabled);
+            if (typeof authDirectory.updateUser === 'function' &&
+                (cleanOwnerPassword || !byEmail.emailVerified)) {
+                const updatedAuthUser = await authDirectory.updateUser(byEmail.uid, {
+                    ...(cleanOwnerPassword ? { password: cleanOwnerPassword } : {}),
+                    emailVerified: true,
+                    displayName: cleanOwnerName,
+                    disabled: false,
+                });
+                authResolvedOwnerUid = updatedAuthUser.uid;
+                authEmailVerified = Boolean(updatedAuthUser.emailVerified ?? true);
+                authDisabled = Boolean(updatedAuthUser.disabled ?? false);
+            }
+            else {
+                authResolvedOwnerUid = byEmail.uid;
+                authEmailVerified = Boolean(byEmail.emailVerified);
+                authDisabled = Boolean(byEmail.disabled);
+            }
         }
         else if (clientSuppliedOwnerUid) {
             const byUid = await authDirectory.getUserByUid(clientSuppliedOwnerUid);
@@ -888,12 +909,13 @@ async function executeProvisionBusinessAndPrimaryOwner(dbDriver, authDirectory, 
             const createdAuthUser = await authDirectory.createUser({
                 email: cleanOwnerEmail,
                 displayName: cleanOwnerName,
-                emailVerified: false,
+                ...(cleanOwnerPassword ? { password: cleanOwnerPassword } : {}),
+                emailVerified: Boolean(cleanOwnerPassword),
                 disabled: false,
             });
             authResolvedOwnerUid = createdAuthUser.uid;
             authAccountCreated = true;
-            authEmailVerified = Boolean(createdAuthUser.emailVerified ?? false);
+            authEmailVerified = Boolean(createdAuthUser.emailVerified ?? Boolean(cleanOwnerPassword));
             authDisabled = Boolean(createdAuthUser.disabled ?? false);
         }
     }
@@ -1043,7 +1065,7 @@ async function executeProvisionBusinessAndPrimaryOwner(dbDriver, authDirectory, 
             status: 'active',
             terminalId: `TERM-${firstShopCode.replace(/[^A-Z0-9]/g, '')}`,
             taxRatePercent: taxRate,
-            receiptHeaderNote: `${firstShopName} â€” Official Receipt`,
+            receiptHeaderNote: `${firstShopName} — Official Receipt`,
             receiptFooterNote: 'Thank you for your patronage',
             schemaVersion: 6,
             createdAt: nowIso,
