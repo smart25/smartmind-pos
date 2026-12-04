@@ -672,19 +672,34 @@ export interface PlatformAdminAuditLog {
 
 export type SubscriptionTier = 'starter' | 'standard' | 'professional' | 'enterprise';
 export type SubscriptionStatus = 'active' | 'trial' | 'grace_period' | 'expired' | 'suspended';
+export type SubscriptionBillingCycle = 'trial' | 'monthly' | 'quarterly' | 'annual';
 
 export interface BusinessSubscription {
   businessId: string;
   businessName: string;
   tier: SubscriptionTier;
+  billingCycle: SubscriptionBillingCycle;
   status: SubscriptionStatus;
   maxShops: number;
   maxUsers: number;
+  cycleFeeNaira: number;
   monthlyFeeNaira: number;
   startDate: string;
   renewalDate: string;
   gracePeriodDays: number;
+  graceExtensionUntil?: string;
+  lastPaymentRef?: string;
   notes?: string;
+  updatedAt?: string;
+}
+
+export interface PlatformBillingSettings {
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  whatsappPhone: string;
+  renewalInstructions?: string;
+  updatedAt?: string;
 }
 
 export type GlobalSalesDateRange =

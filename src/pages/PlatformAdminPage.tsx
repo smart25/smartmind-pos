@@ -67,16 +67,35 @@ import {
   PermissionKey,
   PlatformAdminAuditLog,
   PlatformAdminSection,
+  PlatformBillingSettings,
   Product,
   SaleTransaction,
   Shop,
   StockAdjustment,
   StockAdjustmentType,
+  SubscriptionBillingCycle,
   SubscriptionStatus,
   SubscriptionTier,
   User,
   UserRole,
 } from '../types/pos';
+import {
+  buildDefaultSubscriptionForBusiness,
+  computeExtendedGraceSubscription,
+  computeRenewedSubscription,
+  DEFAULT_GRACE_PERIOD_DAYS,
+  DEFAULT_PLATFORM_BILLING_SETTINGS,
+  evaluateSubscriptionAccess,
+  formatBillingCycleShort,
+  getPresetFeeForCycle,
+  SUBSCRIPTION_PLAN_PRESETS,
+} from '../utils/subscriptionHelpers';
+import {
+  getPlatformBillingSettings,
+  listAllTenantSubscriptions,
+  saveBusinessSubscription,
+  savePlatformBillingSettings,
+} from '../services/subscriptionCloudService';
 import {
   SMARTMIND_LOGO_URL,
   SMARTMIND_FALLBACK_LOGO_URL,
@@ -435,43 +454,68 @@ export const PlatformAdminPage: React.FC<PlatformAdminPageProps> = ({
     BusinessSubscription[]
   >(() => {
     if (subscriptions.length > 0) return subscriptions;
-    return businesses.map((b, idx) => ({
-      businessId: b.id,
-      businessName: b.name,
-      tier: (idx === 0 ? 'enterprise' : 'professional') as SubscriptionTier,
-      status: 'active' as SubscriptionStatus,
-      maxShops: idx === 0 ? 10 : 3,
-      maxUsers: idx === 0 ? 50 : 15,
-      monthlyFeeNaira: idx === 0 ? 75000 : 35000,
-      startDate: b.createdAt || '2026-01-01',
-      renewalDate: '2026-12-31',
-      gracePeriodDays: 14,
-      notes: 'Active standard commercial license',
-    }));
+    return businesses.map((b) =>
+      buildDefaultSubscriptionForBusiness(
+        b,
+        shops.filter((s) => s.businessId === b.id).length
+      )
+    );
   });
+
+  // Platform Billing & Renewal Contact Settings (editable in Platform Settings, persisted to Firestore)
+  const [billingSettingsForm, setBillingSettingsForm] =
+    useState<PlatformBillingSettings>({ ...DEFAULT_PLATFORM_BILLING_SETTINGS });
+  const [isSavingBillingSettings, setIsSavingBillingSettings] = useState(false);
+
+  // Load persisted tenant subscriptions & platform billing settings from Cloud Firestore
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const [cloudSubs, cloudBilling] = await Promise.all([
+        listAllTenantSubscriptions(),
+        getPlatformBillingSettings(),
+      ]);
+      if (!active) return;
+      setBillingSettingsForm(cloudBilling);
+      if (cloudSubs.length > 0) {
+        const cloudMap = new Map(cloudSubs.map((s) => [s.businessId, s]));
+        setLocalSubscriptions((prev) => {
+          const prevMap = new Map(prev.map((s) => [s.businessId, s]));
+          return businesses.map((b) => {
+            const fromCloud = cloudMap.get(b.id);
+            if (fromCloud) {
+              return { ...fromCloud, businessName: b.name };
+            }
+            const existing = prevMap.get(b.id);
+            if (existing) return existing;
+            return buildDefaultSubscriptionForBusiness(
+              b,
+              shops.filter((s) => s.businessId === b.id).length
+            );
+          });
+        });
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [businesses.length]);
 
   // Keep local subscriptions in sync with incoming businesses
   useEffect(() => {
     setLocalSubscriptions((prev) => {
       const existingMap = new Map(prev.map((s) => [s.businessId, s]));
-      return businesses.map((b, idx) => {
-        if (existingMap.has(b.id)) return existingMap.get(b.id)!;
-        return {
-          businessId: b.id,
-          businessName: b.name,
-          tier: 'standard',
-          status: 'active',
-          maxShops: 3,
-          maxUsers: 15,
-          monthlyFeeNaira: 25000,
-          startDate: b.createdAt || new Date().toISOString().slice(0, 10),
-          renewalDate: '2026-12-31',
-          gracePeriodDays: 14,
-          notes: 'Standard provisioning license',
-        };
+      return businesses.map((b) => {
+        if (existingMap.has(b.id)) {
+          return { ...existingMap.get(b.id)!, businessName: b.name };
+        }
+        return buildDefaultSubscriptionForBusiness(
+          b,
+          shops.filter((s) => s.businessId === b.id).length
+        );
       });
     });
-  }, [businesses]);
+  }, [businesses, shops]);
 
   // Keep local audit logs in sync with incoming props
   useEffect(() => {
@@ -693,15 +737,20 @@ export const PlatformAdminPage: React.FC<PlatformAdminPageProps> = ({
   const [editingSubscription, setEditingSubscription] =
     useState<BusinessSubscription | null>(null);
   const [subscriptionForm, setSubscriptionForm] = useState({
-    tier: 'standard' as SubscriptionTier,
+    tier: 'starter' as SubscriptionTier,
+    billingCycle: 'quarterly' as SubscriptionBillingCycle,
     status: 'active' as SubscriptionStatus,
-    maxShops: 3,
-    maxUsers: 15,
-    monthlyFeeNaira: 25000,
+    maxShops: 1,
+    maxUsers: 5,
+    cycleFeeNaira: 45000,
+    monthlyFeeNaira: 15000,
     renewalDate: '2026-12-31',
-    gracePeriodDays: 14,
+    gracePeriodDays: DEFAULT_GRACE_PERIOD_DAYS,
+    graceExtensionUntil: '',
+    lastPaymentRef: '',
     notes: '',
   });
+  const [customGraceDaysInput, setCustomGraceDaysInput] = useState<string>('7');
 
   // 7. Inventory Adjustment Modal
   const [invAdjustModalOpen, setInvAdjustModalOpen] = useState(false);
@@ -4535,14 +4584,21 @@ if (!deleteResult) {
                     <th className="py-3 px-4">Business Tenant</th>
                     <th className="py-3 px-4">Plan Tier</th>
                     <th className="py-3 px-4 text-center">Quota (Shops / Staff)</th>
-                    <th className="py-3 px-4 text-right">Monthly Fee</th>
-                    <th className="py-3 px-4">Renewal Date</th>
+                    <th className="py-3 px-4 text-right">Billing Cycle &amp; Fee</th>
+                    <th className="py-3 px-4">Renewal / Grace</th>
                     <th className="py-3 px-4 text-center">Status</th>
                     <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60">
                   {localSubscriptions.map((sub) => {
+                    const evalAccess = evaluateSubscriptionAccess(sub);
+                    const bizShopCount = shops.filter(
+                      (s) => s.businessId === sub.businessId
+                    ).length;
+                    const bizUserCount = users.filter(
+                      (u) => u.businessId === sub.businessId && u.status === 'active'
+                    ).length;
                     return (
                       <tr key={sub.businessId} className="hover:bg-slate-900/50">
                         <td className="py-3 px-4">
@@ -4561,30 +4617,47 @@ if (!deleteResult) {
                         </td>
 
                         <td className="py-3 px-4 text-center">
-                          <span className="text-slate-200 font-medium">
-                            {sub.maxShops} shops / {sub.maxUsers} users
+                          <span className="text-slate-200 font-medium block">
+                            {bizShopCount}/{sub.maxShops} shops · {bizUserCount}/{sub.maxUsers} staff
                           </span>
                         </td>
 
-                        <td className="py-3 px-4 text-right font-bold text-emerald-400">
-                          ₦{sub.monthlyFeeNaira.toLocaleString()}/mo
+                        <td className="py-3 px-4 text-right">
+                          <div className="font-bold text-emerald-400">
+                            {sub.billingCycle === 'trial'
+                              ? '₦0 (Trial)'
+                              : `₦${(sub.cycleFeeNaira ?? sub.monthlyFeeNaira).toLocaleString()}${formatBillingCycleShort(sub.billingCycle || 'quarterly')}`}
+                          </div>
+                          <div className="text-[10px] text-slate-400 uppercase">
+                            {sub.billingCycle === 'monthly'
+                              ? 'Monthly (Admin)'
+                              : sub.billingCycle || 'quarterly'}
+                          </div>
                         </td>
 
-                        <td className="py-3 px-4 text-slate-400">
-                          {sub.renewalDate}
+                        <td className="py-3 px-4 text-slate-300 font-mono text-xs">
+                          <div>{sub.renewalDate}</div>
+                          <div className="text-[10px] text-slate-500">
+                            {sub.graceExtensionUntil
+                              ? `Grace ext: ${sub.graceExtensionUntil}`
+                              : `Grace: ${sub.gracePeriodDays}d (until ${evalAccess.graceEndDate})`}
+                          </div>
                         </td>
 
                         <td className="py-3 px-4 text-center">
                           <span
                             className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase ${
-                              sub.status === 'active'
+                              evalAccess.effectiveStatus === 'active'
                                 ? 'bg-emerald-500/20 text-emerald-300'
-                                : sub.status === 'trial'
+                                : evalAccess.effectiveStatus === 'trial'
                                 ? 'bg-blue-500/20 text-blue-300'
-                                : 'bg-amber-500/20 text-amber-300'
+                                : evalAccess.effectiveStatus === 'expiring_soon' ||
+                                  evalAccess.effectiveStatus === 'grace_period'
+                                ? 'bg-amber-500/20 text-amber-300'
+                                : 'bg-rose-500/20 text-rose-300'
                             }`}
                           >
-                            {sub.status}
+                            {evalAccess.effectiveStatus.replace('_', ' ')}
                           </span>
                         </td>
 
@@ -4594,17 +4667,22 @@ if (!deleteResult) {
                               setEditingSubscription(sub);
                               setSubscriptionForm({
                                 tier: sub.tier,
+                                billingCycle: sub.billingCycle || 'quarterly',
                                 status: sub.status,
                                 maxShops: sub.maxShops,
                                 maxUsers: sub.maxUsers,
+                                cycleFeeNaira:
+                                  sub.cycleFeeNaira ?? sub.monthlyFeeNaira,
                                 monthlyFeeNaira: sub.monthlyFeeNaira,
                                 renewalDate: sub.renewalDate,
                                 gracePeriodDays: sub.gracePeriodDays,
+                                graceExtensionUntil: sub.graceExtensionUntil || '',
+                                lastPaymentRef: sub.lastPaymentRef || '',
                                 notes: sub.notes || '',
                               });
                               setSubscriptionModalOpen(true);
                             }}
-                            className="px-2.5 py-1 text-xs font-semibold rounded bg-indigo-600/30 hover:bg-indigo-600/60 text-indigo-200 border border-indigo-500/40"
+                            className="px-2.5 py-1 text-xs font-semibold rounded bg-indigo-600/30 hover:bg-indigo-600/60 text-indigo-200 border border-indigo-500/40 cursor-pointer"
                           >
                             Manage Tier
                           </button>
@@ -4764,6 +4842,138 @@ if (!deleteResult) {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {/* Editable Subscription Billing & Renewal Contact Details */}
+              <div className="md:col-span-2 bg-slate-950 border border-indigo-900/60 rounded-xl p-5 space-y-4 text-xs">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-white flex items-center space-x-2">
+                      <CreditCard className="w-4 h-4 text-emerald-400" />
+                      <span>Subscription Billing &amp; Renewal Payment Details</span>
+                    </h3>
+                    <p className="text-slate-400 text-[11px] mt-0.5">
+                      Displayed automatically on Business Owners&apos; renewal warning banners and expired subscription lockout screens. Editable anytime.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <label className="text-slate-300 font-medium block mb-1">
+                      Bank Name
+                    </label>
+                    <input
+                      type="text"
+                      value={billingSettingsForm.bankName}
+                      onChange={(e) =>
+                        setBillingSettingsForm((prev) => ({
+                          ...prev,
+                          bankName: e.target.value,
+                        }))
+                      }
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white"
+                      placeholder="e.g. UBA"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-slate-300 font-medium block mb-1">
+                      Account Number
+                    </label>
+                    <input
+                      type="text"
+                      value={billingSettingsForm.accountNumber}
+                      onChange={(e) =>
+                        setBillingSettingsForm((prev) => ({
+                          ...prev,
+                          accountNumber: e.target.value,
+                        }))
+                      }
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white font-mono"
+                      placeholder="2056318357"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-slate-300 font-medium block mb-1">
+                      Account Name
+                    </label>
+                    <input
+                      type="text"
+                      value={billingSettingsForm.accountName}
+                      onChange={(e) =>
+                        setBillingSettingsForm((prev) => ({
+                          ...prev,
+                          accountName: e.target.value,
+                        }))
+                      }
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white"
+                      placeholder="Nwokolo Smart"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-slate-300 font-medium block mb-1">
+                      WhatsApp / Support Phone
+                    </label>
+                    <input
+                      type="text"
+                      value={billingSettingsForm.whatsappPhone}
+                      onChange={(e) =>
+                        setBillingSettingsForm((prev) => ({
+                          ...prev,
+                          whatsappPhone: e.target.value,
+                        }))
+                      }
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white font-mono"
+                      placeholder="08060623279"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-slate-300 font-medium block mb-1">
+                    Renewal Instructions Note
+                  </label>
+                  <input
+                    type="text"
+                    value={billingSettingsForm.renewalInstructions || ''}
+                    onChange={(e) =>
+                      setBillingSettingsForm((prev) => ({
+                        ...prev,
+                        renewalInstructions: e.target.value,
+                      }))
+                    }
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white"
+                  />
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={isSavingBillingSettings}
+                    onClick={async () => {
+                      setIsSavingBillingSettings(true);
+                      try {
+                        await savePlatformBillingSettings(billingSettingsForm);
+                        showFeedback(
+                          'success',
+                          'Saved Platform Billing & Renewal Payment details to Cloud Firestore.'
+                        );
+                      } catch (err: any) {
+                        showFeedback(
+                          'error',
+                          `Failed to save billing details: ${err?.message || 'Unknown error'}`
+                        );
+                      } finally {
+                        setIsSavingBillingSettings(false);
+                      }
+                    }}
+                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold text-xs cursor-pointer transition"
+                  >
+                    {isSavingBillingSettings
+                      ? 'Saving Billing Details...'
+                      : 'Save Payment Details'}
+                  </button>
+                </div>
+              </div>
+
               {/* Infrastructure Metadata */}
               <div className="bg-slate-950 border border-slate-800 rounded-xl p-5 space-y-4 text-xs">
                 <h3 className="text-sm font-bold text-white border-b border-slate-800 pb-2 flex items-center space-x-2">
@@ -6506,7 +6716,97 @@ if (!deleteResult) {
               </div>
             </div>
 
-            <div className="space-y-3">
+            <div className="space-y-3 max-h-[68vh] overflow-y-auto pr-1">
+              {/* Quick One-Click Renew & Trial Actions */}
+              <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 space-y-2">
+                <div className="text-[11px] font-semibold text-slate-300 uppercase tracking-wide">
+                  Quick Renew / Billing Cycle
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = computeRenewedSubscription(
+                        { ...editingSubscription, ...subscriptionForm },
+                        'quarterly'
+                      );
+                      setSubscriptionForm((prev) => ({
+                        ...prev,
+                        billingCycle: next.billingCycle,
+                        status: next.status,
+                        cycleFeeNaira: next.cycleFeeNaira,
+                        renewalDate: next.renewalDate,
+                        graceExtensionUntil: '',
+                      }));
+                    }}
+                    className="px-2 py-1.5 rounded bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/40 font-semibold text-[11px] cursor-pointer"
+                  >
+                    Renew +3 Mo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = computeRenewedSubscription(
+                        { ...editingSubscription, ...subscriptionForm },
+                        'annual'
+                      );
+                      setSubscriptionForm((prev) => ({
+                        ...prev,
+                        billingCycle: next.billingCycle,
+                        status: next.status,
+                        cycleFeeNaira: next.cycleFeeNaira,
+                        renewalDate: next.renewalDate,
+                        graceExtensionUntil: '',
+                      }));
+                    }}
+                    className="px-2 py-1.5 rounded bg-indigo-600/20 hover:bg-indigo-600/40 text-indigo-300 border border-indigo-500/40 font-semibold text-[11px] cursor-pointer"
+                  >
+                    Renew +12 Mo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = computeRenewedSubscription(
+                        { ...editingSubscription, ...subscriptionForm },
+                        'monthly'
+                      );
+                      setSubscriptionForm((prev) => ({
+                        ...prev,
+                        billingCycle: next.billingCycle,
+                        status: next.status,
+                        cycleFeeNaira: next.cycleFeeNaira,
+                        renewalDate: next.renewalDate,
+                        graceExtensionUntil: '',
+                      }));
+                    }}
+                    className="px-2 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 font-semibold text-[11px] cursor-pointer"
+                    title="Internal admin-only monthly renewal"
+                  >
+                    +1 Mo (Admin)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = computeRenewedSubscription(
+                        { ...editingSubscription, ...subscriptionForm },
+                        'trial'
+                      );
+                      setSubscriptionForm((prev) => ({
+                        ...prev,
+                        billingCycle: next.billingCycle,
+                        status: next.status,
+                        cycleFeeNaira: 0,
+                        renewalDate: next.renewalDate,
+                        graceExtensionUntil: '',
+                      }));
+                    }}
+                    className="px-2 py-1.5 rounded bg-blue-600/20 hover:bg-blue-600/40 text-blue-300 border border-blue-500/40 font-semibold text-[11px] cursor-pointer"
+                  >
+                    14-Day Trial
+                  </button>
+                </div>
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-slate-300 font-medium block mb-1">
@@ -6514,19 +6814,72 @@ if (!deleteResult) {
                   </label>
                   <select
                     value={subscriptionForm.tier}
+                    onChange={(e) => {
+                      const nextTier = e.target.value as SubscriptionTier;
+                      const normalized =
+                        nextTier === 'standard' ? 'starter' : nextTier;
+                      const preset = SUBSCRIPTION_PLAN_PRESETS[normalized];
+                      setSubscriptionForm((prev) => ({
+                        ...prev,
+                        tier: nextTier,
+                        maxShops: preset.maxShops,
+                        maxUsers: preset.maxUsers,
+                        monthlyFeeNaira: preset.monthlyFeeNaira,
+                        cycleFeeNaira: getPresetFeeForCycle(
+                          nextTier,
+                          prev.billingCycle
+                        ),
+                      }));
+                    }}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white"
+                  >
+                    <option value="starter">Starter (1 Shop · 5 Staff)</option>
+                    <option value="professional">Professional (3 Shops · 15 Staff)</option>
+                    <option value="enterprise">Enterprise (10 Shops · 50 Staff)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-slate-300 font-medium block mb-1">
+                    Billing Cycle
+                  </label>
+                  <select
+                    value={subscriptionForm.billingCycle}
+                    onChange={(e) => {
+                      const nextCycle = e.target.value as SubscriptionBillingCycle;
+                      setSubscriptionForm((prev) => ({
+                        ...prev,
+                        billingCycle: nextCycle,
+                        status: nextCycle === 'trial' ? 'trial' : prev.status === 'trial' ? 'active' : prev.status,
+                        cycleFeeNaira: getPresetFeeForCycle(prev.tier, nextCycle),
+                      }));
+                    }}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white"
+                  >
+                    <option value="quarterly">Quarterly (3 Months)</option>
+                    <option value="annual">Annual (12 Months)</option>
+                    <option value="trial">Free Trial (14 Days)</option>
+                    <option value="monthly">Monthly (Admin Only)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-slate-300 font-medium block mb-1">
+                    Cycle Fee (₦)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={subscriptionForm.cycleFeeNaira}
                     onChange={(e) =>
                       setSubscriptionForm((prev) => ({
                         ...prev,
-                        tier: e.target.value as SubscriptionTier,
+                        cycleFeeNaira: parseInt(e.target.value, 10) || 0,
                       }))
                     }
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white"
-                  >
-                    <option value="starter">Starter</option>
-                    <option value="standard">Standard</option>
-                    <option value="professional">Professional</option>
-                    <option value="enterprise">Enterprise</option>
-                  </select>
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white font-mono"
+                  />
                 </div>
                 <div>
                   <label className="text-slate-300 font-medium block mb-1">
@@ -6558,6 +6911,7 @@ if (!deleteResult) {
                   </label>
                   <input
                     type="number"
+                    min={1}
                     value={subscriptionForm.maxShops}
                     onChange={(e) =>
                       setSubscriptionForm((prev) => ({
@@ -6570,10 +6924,11 @@ if (!deleteResult) {
                 </div>
                 <div>
                   <label className="text-slate-300 font-medium block mb-1">
-                    Max Users Quota
+                    Max Staff Quota
                   </label>
                   <input
                     type="number"
+                    min={1}
                     value={subscriptionForm.maxUsers}
                     onChange={(e) =>
                       setSubscriptionForm((prev) => ({
@@ -6586,19 +6941,121 @@ if (!deleteResult) {
                 </div>
               </div>
 
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-slate-300 font-medium block mb-1">
+                    Renewal Date
+                  </label>
+                  <input
+                    type="date"
+                    value={subscriptionForm.renewalDate}
+                    onChange={(e) =>
+                      setSubscriptionForm((prev) => ({
+                        ...prev,
+                        renewalDate: e.target.value,
+                      }))
+                    }
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 font-medium block mb-1">
+                    Initial Grace Period (Days)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={90}
+                    value={subscriptionForm.gracePeriodDays}
+                    onChange={(e) =>
+                      setSubscriptionForm((prev) => ({
+                        ...prev,
+                        gracePeriodDays: parseInt(e.target.value, 10) || 0,
+                      }))
+                    }
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white"
+                  />
+                </div>
+              </div>
+
+              {/* Extend Grace Period (Works Even After Initial Expiry) */}
+              <div className="p-3 rounded-lg bg-amber-950/30 border border-amber-800/50 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold text-amber-300 uppercase">
+                    Extend Grace Period (Post-Expiry Supported)
+                  </span>
+                  {subscriptionForm.graceExtensionUntil && (
+                    <span className="text-[10px] font-mono text-amber-200">
+                      Extended until {subscriptionForm.graceExtensionUntil}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[3, 7, 14].map((days) => (
+                    <button
+                      key={days}
+                      type="button"
+                      onClick={() => {
+                        const extended = computeExtendedGraceSubscription(
+                          { ...editingSubscription, ...subscriptionForm },
+                          days
+                        );
+                        setSubscriptionForm((prev) => ({
+                          ...prev,
+                          status: 'grace_period',
+                          graceExtensionUntil: extended.graceExtensionUntil || '',
+                        }));
+                      }}
+                      className="px-2.5 py-1 rounded bg-amber-600/30 hover:bg-amber-600/50 text-amber-200 border border-amber-500/40 font-semibold text-[11px] cursor-pointer"
+                    >
+                      +{days} Days
+                    </button>
+                  ))}
+                  <div className="flex items-center gap-1 ml-auto">
+                    <input
+                      type="number"
+                      min={1}
+                      max={90}
+                      value={customGraceDaysInput}
+                      onChange={(e) => setCustomGraceDaysInput(e.target.value)}
+                      className="w-14 bg-slate-950 border border-amber-700/60 rounded px-2 py-1 text-white text-[11px] font-mono text-center"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const days = Math.max(1, parseInt(customGraceDaysInput, 10) || 7);
+                        const extended = computeExtendedGraceSubscription(
+                          { ...editingSubscription, ...subscriptionForm },
+                          days
+                        );
+                        setSubscriptionForm((prev) => ({
+                          ...prev,
+                          status: 'grace_period',
+                          graceExtensionUntil: extended.graceExtensionUntil || '',
+                        }));
+                      }}
+                      className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold text-[11px] cursor-pointer"
+                    >
+                      Extend
+                    </button>
+                  </div>
+                </div>
+              </div>
+
               <div>
                 <label className="text-slate-300 font-medium block mb-1">
-                  Renewal Date
+                  Last Payment Reference / Transfer Note (Optional)
                 </label>
                 <input
-                  type="date"
-                  value={subscriptionForm.renewalDate}
+                  type="text"
+                  value={subscriptionForm.lastPaymentRef}
                   onChange={(e) =>
                     setSubscriptionForm((prev) => ({
                       ...prev,
-                      renewalDate: e.target.value,
+                      lastPaymentRef: e.target.value,
                     }))
                   }
+                  placeholder="e.g. UBA Transfer ₦100,000 confirmed on WhatsApp"
                   className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white"
                 />
               </div>
@@ -6608,22 +7065,36 @@ if (!deleteResult) {
               <button
                 type="button"
                 onClick={() => setSubscriptionModalOpen(false)}
-                className="px-4 py-2 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition"
+                className="px-4 py-2 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   const updated: BusinessSubscription = {
                     ...editingSubscription,
                     ...subscriptionForm,
+                    graceExtensionUntil:
+                      subscriptionForm.graceExtensionUntil.trim() || undefined,
+                    lastPaymentRef:
+                      subscriptionForm.lastPaymentRef.trim() || undefined,
+                    updatedAt: new Date().toISOString(),
                   };
                   setLocalSubscriptions((prev) =>
                     prev.map((s) =>
                       s.businessId === updated.businessId ? updated : s
                     )
                   );
+                  try {
+                    await saveBusinessSubscription(updated);
+                  } catch (err: any) {
+                    showFeedback(
+                      'error',
+                      `Failed to save subscription to Firestore: ${err?.message || 'Unknown error'}`
+                    );
+                    return;
+                  }
                   if (onUpdateSubscription) {
                     onUpdateSubscription(updated);
                   }
@@ -6637,11 +7108,11 @@ if (!deleteResult) {
                     targetEntityType: 'subscription',
                     targetEntityId: updated.businessId,
                     targetEntityName: `${updated.businessName} Plan`,
-                    reason: `Platform Admin updated subscription plan to ${updated.tier} (${updated.status})`,
+                    reason: `Platform Admin updated subscription to ${updated.tier} (${updated.billingCycle}, ${updated.status}, renewal ${updated.renewalDate})`,
                   });
                   showFeedback(
                     'success',
-                    `Subscription updated for ${updated.businessName}.`
+                    `Subscription saved to Cloud Firestore for ${updated.businessName}.`
                   );
                   setSubscriptionModalOpen(false);
                 }}

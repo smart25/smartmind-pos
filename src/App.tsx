@@ -10,6 +10,7 @@ import {
   AppView,
   Business,
   BusinessStatus,
+  BusinessSubscription,
   CartItem,
   ConnectivitySnapshot,
   ConnectivityState,
@@ -23,6 +24,7 @@ import {
   PayrollEmployee,
   PayrollPeriod,
   PermissionKey,
+  PlatformBillingSettings,
   Product,
   ProductCategory,
   ProductTransfer,
@@ -39,6 +41,19 @@ import {
   CustomRole,
   ShopPrinterSettings,
 } from './types/pos';
+import { SubscriptionStatusBanner } from './components/subscription/SubscriptionStatusBanner';
+import { SubscriptionExpiredScreen } from './components/subscription/SubscriptionExpiredScreen';
+import {
+  checkShopQuota,
+  checkStaffQuota,
+  DEFAULT_PLATFORM_BILLING_SETTINGS,
+  evaluateSubscriptionAccess,
+} from './utils/subscriptionHelpers';
+import {
+  getBusinessSubscription,
+  subscribeToBusinessSubscription,
+  subscribeToPlatformBillingSettings,
+} from './services/subscriptionCloudService';
 import {
   CONNECTIVITY_PRESETS,
   DEMO_BUSINESSES,
@@ -1145,6 +1160,34 @@ const activeBusiness = useMemo<Business>(() => {
   activeSupportSession,
   isPlatformSupportMode,
 ]);
+
+  // Live Subscription & Platform Billing Details (persisted in Cloud Firestore)
+  const [activeBusinessSubscription, setActiveBusinessSubscription] =
+    useState<BusinessSubscription | null>(null);
+  const [platformBillingSettings, setPlatformBillingSettings] =
+    useState<PlatformBillingSettings>({ ...DEFAULT_PLATFORM_BILLING_SETTINGS });
+
+  useEffect(() => {
+    if (dataMode === 'demo' || !activeBusiness?.id || activeBusiness.id === 'unassigned') {
+      setActiveBusinessSubscription(null);
+      return;
+    }
+    const unsubSub = subscribeToBusinessSubscription(activeBusiness.id, (sub) => {
+      setActiveBusinessSubscription(sub);
+    });
+    const unsubBilling = subscribeToPlatformBillingSettings((settings) => {
+      setPlatformBillingSettings(settings);
+    });
+    return () => {
+      unsubSub();
+      unsubBilling();
+    };
+  }, [dataMode, activeBusiness?.id]);
+
+  const activeSubscriptionAccess = useMemo(() => {
+    if (!activeBusinessSubscription) return null;
+    return evaluateSubscriptionAccess(activeBusinessSubscription);
+  }, [activeBusinessSubscription]);
 
   // Authorized shops for the signed-in user (enforces businessId match, suspended business check, and role/assignment rules)
   const authorizedShops = useMemo(() => {
@@ -2955,6 +2998,23 @@ useEffect(() => {
       (s) => s.businessId === targetBusinessId
     );
 
+    if (
+      dataMode !== 'demo' &&
+      currentUser.role !== 'platform_admin' &&
+      activeBusinessSubscription &&
+      activeBusinessSubscription.businessId === targetBusinessId
+    ) {
+      const shopQuota = checkShopQuota(
+        activeBusinessSubscription,
+        targetBusinessShops.length
+      );
+      if (!shopQuota.allowed) {
+        const msg = shopQuota.message || 'Shop quota reached for your current plan.';
+        setLiveErrorMessage(msg);
+        throw new Error(msg);
+      }
+    }
+
     const newShopId = generateUniqueShopId(shops);
     const bizShopSeq = targetBusinessShops.length + 1;
     const prefix = (targetBusiness.name || 'SHP')
@@ -3236,6 +3296,27 @@ useEffect(() => {
   };
 
   const handleCreateStaff = async (input: CreateStaffInput): Promise<User> => {
+    if (
+      dataMode !== 'demo' &&
+      currentUser.role !== 'platform_admin' &&
+      activeBusinessSubscription &&
+      activeBusinessSubscription.businessId === activeBusiness.id
+    ) {
+      const activeBizStaffCount = users.filter(
+        (u) => u.businessId === activeBusiness.id && u.status === 'active'
+      ).length;
+      const staffQuota = checkStaffQuota(
+        activeBusinessSubscription,
+        activeBizStaffCount
+      );
+      if (!staffQuota.allowed) {
+        const msg =
+          staffQuota.message || 'Staff quota reached for your current plan.';
+        setLiveErrorMessage(msg);
+        throw new Error(msg);
+      }
+    }
+
     let explicitStaffUid: string | undefined = input.staffUid?.trim() || undefined;
 
     if (!explicitStaffUid && dataMode !== 'demo' && input.password?.trim()) {
@@ -5805,12 +5886,47 @@ useEffect(() => {
   }
 
   // =========================================================================
+  // SUBSCRIPTION EXPIRY LOCKOUT (NON-PLATFORM-ADMIN TENANTS ONLY)
+  // =========================================================================
+  if (
+    dataMode !== 'demo' &&
+    currentUser.role !== 'platform_admin' &&
+    activeBusiness.id !== 'unassigned' &&
+    activeBusinessSubscription &&
+    activeSubscriptionAccess?.isBlocked
+  ) {
+    return (
+      <SubscriptionExpiredScreen
+        business={activeBusiness}
+        currentUser={currentUser}
+        subscription={activeBusinessSubscription}
+        access={activeSubscriptionAccess}
+        billingSettings={platformBillingSettings}
+        onRefresh={async () => {
+          const latest = await getBusinessSubscription(activeBusiness.id);
+          setActiveBusinessSubscription(latest);
+        }}
+        onSignOut={handleSignOut}
+      />
+    );
+  }
+
+  // =========================================================================
   // STAGE 3: BUSINESS & SHOP SELECTION
   // =========================================================================
   if (sessionStage === 'shop_selection' || !activeShop) {
     return (
       <div className="min-h-screen flex flex-col">
         {environmentBannerNode}
+        {currentUser.role === 'business_owner' &&
+          activeBusinessSubscription &&
+          activeSubscriptionAccess?.isWarningVisible && (
+            <SubscriptionStatusBanner
+              subscription={activeBusinessSubscription}
+              access={activeSubscriptionAccess}
+              billingSettings={platformBillingSettings}
+            />
+          )}
         <div className="flex-1">
           <ShopSelectionPage
             business={activeBusiness}
@@ -5913,6 +6029,15 @@ useEffect(() => {
             onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
             onTriggerSync={syncPendingSalesWithCloud}
           />
+          {currentUser.role === 'business_owner' &&
+            activeBusinessSubscription &&
+            activeSubscriptionAccess?.isWarningVisible && (
+              <SubscriptionStatusBanner
+                subscription={activeBusinessSubscription}
+                access={activeSubscriptionAccess}
+                billingSettings={platformBillingSettings}
+              />
+            )}
 
           <main className="flex-1 overflow-y-auto">
             {safeActiveView === 'dashboard' && (

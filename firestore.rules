@@ -999,6 +999,23 @@ service cloud.firestore {
       }
     }
 
+    // Tenant Subscriptions (/tenant_subscriptions/{businessId})
+    // Platform Admin has full control; authenticated tenant members can read their own business license.
+    match /tenant_subscriptions/{businessId} {
+      allow get: if isPlatformAdmin() || (
+        hasActiveProfile() &&
+        getUserProfile().businessId == businessId
+      );
+      allow list, create, update, delete: if isPlatformAdmin();
+    }
+
+    // Platform Settings (/platform_settings/{docId})
+    // Any authenticated user can read billing/renewal contact info; only Platform Admin can modify.
+    match /platform_settings/{docId} {
+      allow get: if isAuthenticated();
+      allow list, create, update, delete: if isPlatformAdmin();
+    }
+
     // Default Deny
     match /{document=**} {
       allow read, write: if false;

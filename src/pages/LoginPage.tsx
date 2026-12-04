@@ -13,6 +13,8 @@ import {
   Cloud,
   CheckCircle2,
   KeyRound,
+  Mail,
+  MessageCircle,
 } from 'lucide-react';
 import { User } from '../types/pos';
 import {
@@ -528,6 +530,40 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   </button>
                 </div>
               </form>
+
+              {/* 14-Day Free Trial Onboarding Notice */}
+              <div className="mt-6 pt-5 border-t border-slate-200">
+                <div className="rounded-xl bg-emerald-50/70 border border-emerald-200/80 p-4 space-y-2.5">
+                  <div>
+                    <h3 className="text-xs font-bold text-emerald-950 uppercase tracking-wide">
+                      New to SmartMind POS? Request a 14-Day Free Trial
+                    </h3>
+                    <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                      Business accounts are provisioned by our onboarding team. Reach out to get your shop set up with a{' '}
+                      <strong className="text-slate-800">14-day free trial</strong>:
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-0.5 text-xs">
+                    <a
+                      href="https://wa.me/2348060623279"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-emerald-100/60 border border-emerald-200 text-emerald-900 font-semibold transition-colors"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span>WhatsApp: +2348060623279</span>
+                    </a>
+                    <a
+                      href="mailto:request@smartmindconcept.com"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 font-semibold transition-colors"
+                    >
+                      <Mail className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                      <span>request@smartmindconcept.com</span>
+                    </a>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
