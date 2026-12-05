@@ -27,6 +27,7 @@ import {
   googleProvider,
   signInWithPopup,
   signInWithEmailAndPassword,
+  callRequestBrandedPasswordReset,
   sendPasswordResetEmail,
   sendEmailVerification,
   isFirebaseConfigured,
@@ -134,11 +135,27 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
     setIsLoading(true);
     try {
-      await sendPasswordResetEmail(auth, cleanEmail);
+      await callRequestBrandedPasswordReset({ email: cleanEmail });
       setResetSuccessMessage(
-        `Password reset email sent to ${cleanEmail}. Check your inbox to complete the reset.`
+        `If an account exists for ${cleanEmail}, a SmartMind POS password reset link has been sent. Check your inbox.`
       );
     } catch (err: any) {
+      // Graceful fallback if SMTP secret is not yet configured on server
+      const msg = String(err?.message || '');
+      if (msg.includes('SMTP_PASS') || err?.code === 'functions/failed-precondition') {
+        try {
+          await sendPasswordResetEmail(auth, cleanEmail);
+          setResetSuccessMessage(
+            `Password reset email sent to ${cleanEmail}. Check your inbox to complete the reset.`
+          );
+          return;
+        } catch (fallbackErr: any) {
+          setErrorMessage(
+            fallbackErr?.message || 'Unable to send password reset email. Verify your email address.'
+          );
+          return;
+        }
+      }
       setErrorMessage(
         err?.message || 'Unable to send password reset email. Verify your email address.'
       );

@@ -22,11 +22,36 @@ var __createBinding = (this && this.__createBinding) || (Object.create ? (functi
     if (k2 === undefined) k2 = k;
     o[k2] = m[k];
 }));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
 var __exportStar = (this && this.__exportStar) || function(m, exports) {
     for (var p in m) if (p !== "default" && !Object.prototype.hasOwnProperty.call(exports, p)) __createBinding(exports, m, p);
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.CLOUD_FUNCTIONS_MANIFEST = exports.grantPlatformAdminRole = exports.syncPlatformAdminClaims = exports.resetUserPassword = exports.getPlatformAdminSupportSession = exports.endPlatformAdminSupportSession = exports.startPlatformAdminSupportSession = exports.setTenantStatus = exports.inviteAuthorizedStaff = exports.syncShopOperation = exports.syncPosOperation = exports.repairBusinessOwnerAuth = exports.provisionBusinessAndPrimaryOwner = exports.CLOUD_FUNCTIONS_REGION = exports.RESOLVED_FIRESTORE_DATABASE_ID = exports.RESOLVED_DEPLOYMENT_REGION = void 0;
+exports.CLOUD_FUNCTIONS_MANIFEST = exports.requestBrandedPasswordReset = exports.grantPlatformAdminRole = exports.syncPlatformAdminClaims = exports.resetUserPassword = exports.getPlatformAdminSupportSession = exports.endPlatformAdminSupportSession = exports.startPlatformAdminSupportSession = exports.setTenantStatus = exports.inviteAuthorizedStaff = exports.syncShopOperation = exports.syncPosOperation = exports.repairBusinessOwnerAuth = exports.provisionBusinessAndPrimaryOwner = exports.CLOUD_FUNCTIONS_REGION = exports.RESOLVED_FIRESTORE_DATABASE_ID = exports.RESOLVED_DEPLOYMENT_REGION = void 0;
+const https_1 = require("firebase-functions/v2/https");
+const params_1 = require("firebase-functions/params");
+const nodemailer = __importStar(require("nodemailer"));
 const core_1 = require("./core");
 // Re-export all core types, constants, validators, and handlers
 __exportStar(require("./core"), exports);
@@ -59,6 +84,108 @@ exports.getPlatformAdminSupportSession = (0, core_1.wrapCallable)((drivers, auth
 exports.resetUserPassword = (0, core_1.wrapCallable)((drivers, auth, data) => (0, core_1.executeResetUserPassword)(drivers.dbDriver, drivers.authDirectory, auth, data), exports.RESOLVED_DEPLOYMENT_REGION);
 exports.syncPlatformAdminClaims = (0, core_1.wrapCallable)((drivers, auth) => (0, core_1.executeSyncPlatformAdminClaims)(drivers.authDirectory, auth), exports.RESOLVED_DEPLOYMENT_REGION);
 exports.grantPlatformAdminRole = (0, core_1.wrapCallable)((drivers, auth, data) => (0, core_1.executeGrantPlatformAdminRole)(drivers.dbDriver, drivers.authDirectory, auth, data), exports.RESOLVED_DEPLOYMENT_REGION);
+const smtpPassSecret = (0, params_1.defineSecret)('SMTP_PASS');
+/**
+ * Sends a 100% branded SmartMind POS password reset email via custom SMTP
+ * (`support@smartmindconcept.com`) using a clean `https://pos.smartmindconcept.com/reset-password?oobCode=...`
+ * link so Firebase project IDs and `firebaseapp.com` URLs are never exposed.
+ */
+exports.requestBrandedPasswordReset = (0, https_1.onCall)({
+    region: exports.RESOLVED_DEPLOYMENT_REGION,
+    secrets: [smtpPassSecret],
+    invoker: 'public',
+}, async (request) => {
+    const rawEmail = typeof request.data?.email === 'string' ? request.data.email.trim().toLowerCase() : '';
+    if (!rawEmail || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(rawEmail)) {
+        throw new https_1.HttpsError('invalid-argument', 'Please provide a valid email address.');
+    }
+    const smtpPass = (smtpPassSecret.value() || '').trim();
+    if (!smtpPass) {
+        throw new https_1.HttpsError('failed-precondition', 'Branded email transport is not configured yet (missing SMTP_PASS secret).');
+    }
+    const serverAdmin = (0, core_1.getOrInitServerAdmin)();
+    if (!serverAdmin?.auth) {
+        throw new https_1.HttpsError('internal', 'Firebase Admin Auth is not initialized in this environment.');
+    }
+    const adminAuth = serverAdmin.auth;
+    // Anti-enumeration: if the email does not exist, still return success without revealing existence.
+    let displayName = '';
+    try {
+        const userRecord = await adminAuth.getUserByEmail(rawEmail);
+        if (userRecord.disabled) {
+            return {
+                status: 'ok',
+                message: 'If an account exists for that email, a password reset link has been sent.',
+            };
+        }
+        displayName = userRecord.displayName || '';
+    }
+    catch (err) {
+        if (err?.code === 'auth/user-not-found') {
+            return {
+                status: 'ok',
+                message: 'If an account exists for that email, a password reset link has been sent.',
+            };
+        }
+        throw new https_1.HttpsError('internal', 'Unable to process password reset request right now.');
+    }
+    const firebaseLink = await adminAuth.generatePasswordResetLink(rawEmail);
+    const parsedUrl = new URL(firebaseLink);
+    const oobCode = parsedUrl.searchParams.get('oobCode');
+    if (!oobCode) {
+        throw new https_1.HttpsError('internal', 'Failed to generate password reset code.');
+    }
+    const brandedResetUrl = `https://pos.smartmindconcept.com/reset-password?oobCode=${encodeURIComponent(oobCode)}`;
+    const smtpHost = process.env.SMTP_HOST || 'smartmindconcept.com';
+    const smtpPort = Number(process.env.SMTP_PORT || 465);
+    const smtpUser = process.env.SMTP_USER || 'support@smartmindconcept.com';
+    const transporter = nodemailer.createTransport({
+        host: smtpHost,
+        port: smtpPort,
+        secure: smtpPort === 465,
+        auth: {
+            user: smtpUser,
+            pass: smtpPass,
+        },
+    });
+    const safeGreeting = displayName ? `Hello ${displayName},` : 'Hello,';
+    const htmlBody = `
+      <div style="font-family: Arial, 'Segoe UI', sans-serif; max-width: 560px; margin: 0 auto; color: #0f172a; line-height: 1.6;">
+        <div style="background: #0f172a; color: #ffffff; padding: 20px 24px; border-radius: 12px 12px 0 0;">
+          <h2 style="margin: 0; font-size: 18px;">SmartMind POS</h2>
+          <p style="margin: 4px 0 0; font-size: 12px; color: #94a3b8;">Password Reset Request</p>
+        </div>
+        <div style="border: 1px solid #e2e8f0; border-top: 0; padding: 24px; border-radius: 0 0 12px 12px; background: #ffffff;">
+          <p style="margin-top: 0;">${safeGreeting}</p>
+          <p>We received a request to reset the SmartMind POS password for <strong>${rawEmail}</strong>.</p>
+          <p style="margin: 24px 0;">
+            <a href="${brandedResetUrl}" style="display: inline-block; background: #059669; color: #ffffff; text-decoration: none; font-weight: bold; padding: 12px 22px; border-radius: 8px;">
+              Reset Your Password
+            </a>
+          </p>
+          <p style="font-size: 12px; color: #475569;">Or copy and paste this link into your browser:</p>
+          <p style="font-size: 12px; word-break: break-all; color: #0f766e;">
+            <a href="${brandedResetUrl}" style="color: #0f766e;">${brandedResetUrl}</a>
+          </p>
+          <p style="font-size: 12px; color: #64748b; margin-top: 24px; border-top: 1px solid #f1f5f9; padding-top: 14px;">
+            If you did not request a password reset, you can safely ignore this email.<br/>
+            <strong>SmartMind POS Support</strong> · support@smartmindconcept.com
+          </p>
+        </div>
+      </div>
+    `;
+    await transporter.sendMail({
+        from: `"SmartMind POS" <${smtpUser}>`,
+        to: rawEmail,
+        subject: 'Reset your SmartMind POS password',
+        text: `${safeGreeting}\n\nReset your SmartMind POS password for ${rawEmail} using this link:\n${brandedResetUrl}\n\nIf you did not request this, you can safely ignore this email.\n\nSmartMind POS Team`,
+        html: htmlBody,
+    });
+    return {
+        status: 'ok',
+        message: 'If an account exists for that email, a password reset link has been sent.',
+    };
+});
 exports.CLOUD_FUNCTIONS_MANIFEST = {
     runtime: 'nodejs22',
     region: exports.RESOLVED_DEPLOYMENT_REGION,
@@ -81,6 +208,7 @@ exports.CLOUD_FUNCTIONS_MANIFEST = {
         'getPlatformAdminSupportSession',
         'syncPlatformAdminClaims',
         'grantPlatformAdminRole',
+        'requestBrandedPasswordReset',
     ],
 };
 //# sourceMappingURL=index.js.map

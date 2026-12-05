@@ -11,6 +11,9 @@
  * It contains NO silent fallback to ensure full compliance with the fail-closed deployment policy.
  */
 
+import { onCall, HttpsError } from 'firebase-functions/v2/https';
+import { defineSecret } from 'firebase-functions/params';
+import * as nodemailer from 'nodemailer';
 import {
   resolveDeploymentRegion,
   resolveDeploymentDatabaseId,
@@ -212,6 +215,131 @@ export const grantPlatformAdminRole = wrapCallable<
   RESOLVED_DEPLOYMENT_REGION
 );
 
+const smtpPassSecret = defineSecret('SMTP_PASS');
+
+/**
+ * Sends a 100% branded SmartMind POS password reset email via custom SMTP
+ * (`support@smartmindconcept.com`) using a clean `https://pos.smartmindconcept.com/reset-password?oobCode=...`
+ * link so Firebase project IDs and `firebaseapp.com` URLs are never exposed.
+ */
+export const requestBrandedPasswordReset = onCall(
+  {
+    region: RESOLVED_DEPLOYMENT_REGION,
+    secrets: [smtpPassSecret],
+    invoker: 'public',
+  },
+  async (request) => {
+    const rawEmail =
+      typeof request.data?.email === 'string' ? request.data.email.trim().toLowerCase() : '';
+    if (!rawEmail || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(rawEmail)) {
+      throw new HttpsError('invalid-argument', 'Please provide a valid email address.');
+    }
+
+    const smtpPass = (smtpPassSecret.value() || '').trim();
+    if (!smtpPass) {
+      throw new HttpsError(
+        'failed-precondition',
+        'Branded email transport is not configured yet (missing SMTP_PASS secret).'
+      );
+    }
+
+    const serverAdmin = getOrInitServerAdmin();
+    if (!serverAdmin?.auth) {
+      throw new HttpsError(
+        'internal',
+        'Firebase Admin Auth is not initialized in this environment.'
+      );
+    }
+    const adminAuth = serverAdmin.auth;
+
+    // Anti-enumeration: if the email does not exist, still return success without revealing existence.
+    let displayName = '';
+    try {
+      const userRecord = await adminAuth.getUserByEmail(rawEmail);
+      if (userRecord.disabled) {
+        return {
+          status: 'ok',
+          message: 'If an account exists for that email, a password reset link has been sent.',
+        };
+      }
+      displayName = userRecord.displayName || '';
+    } catch (err: any) {
+      if (err?.code === 'auth/user-not-found') {
+        return {
+          status: 'ok',
+          message: 'If an account exists for that email, a password reset link has been sent.',
+        };
+      }
+      throw new HttpsError('internal', 'Unable to process password reset request right now.');
+    }
+
+    const firebaseLink = await adminAuth.generatePasswordResetLink(rawEmail);
+    const parsedUrl = new URL(firebaseLink);
+    const oobCode = parsedUrl.searchParams.get('oobCode');
+    if (!oobCode) {
+      throw new HttpsError('internal', 'Failed to generate password reset code.');
+    }
+
+    const brandedResetUrl = `https://pos.smartmindconcept.com/reset-password?oobCode=${encodeURIComponent(
+      oobCode
+    )}`;
+
+    const smtpHost = process.env.SMTP_HOST || 'smartmindconcept.com';
+    const smtpPort = Number(process.env.SMTP_PORT || 465);
+    const smtpUser = process.env.SMTP_USER || 'support@smartmindconcept.com';
+
+    const transporter = nodemailer.createTransport({
+      host: smtpHost,
+      port: smtpPort,
+      secure: smtpPort === 465,
+      auth: {
+        user: smtpUser,
+        pass: smtpPass,
+      },
+    });
+
+    const safeGreeting = displayName ? `Hello ${displayName},` : 'Hello,';
+    const htmlBody = `
+      <div style="font-family: Arial, 'Segoe UI', sans-serif; max-width: 560px; margin: 0 auto; color: #0f172a; line-height: 1.6;">
+        <div style="background: #0f172a; color: #ffffff; padding: 20px 24px; border-radius: 12px 12px 0 0;">
+          <h2 style="margin: 0; font-size: 18px;">SmartMind POS</h2>
+          <p style="margin: 4px 0 0; font-size: 12px; color: #94a3b8;">Password Reset Request</p>
+        </div>
+        <div style="border: 1px solid #e2e8f0; border-top: 0; padding: 24px; border-radius: 0 0 12px 12px; background: #ffffff;">
+          <p style="margin-top: 0;">${safeGreeting}</p>
+          <p>We received a request to reset the SmartMind POS password for <strong>${rawEmail}</strong>.</p>
+          <p style="margin: 24px 0;">
+            <a href="${brandedResetUrl}" style="display: inline-block; background: #059669; color: #ffffff; text-decoration: none; font-weight: bold; padding: 12px 22px; border-radius: 8px;">
+              Reset Your Password
+            </a>
+          </p>
+          <p style="font-size: 12px; color: #475569;">Or copy and paste this link into your browser:</p>
+          <p style="font-size: 12px; word-break: break-all; color: #0f766e;">
+            <a href="${brandedResetUrl}" style="color: #0f766e;">${brandedResetUrl}</a>
+          </p>
+          <p style="font-size: 12px; color: #64748b; margin-top: 24px; border-top: 1px solid #f1f5f9; padding-top: 14px;">
+            If you did not request a password reset, you can safely ignore this email.<br/>
+            <strong>SmartMind POS Support</strong> · support@smartmindconcept.com
+          </p>
+        </div>
+      </div>
+    `;
+
+    await transporter.sendMail({
+      from: `"SmartMind POS" <${smtpUser}>`,
+      to: rawEmail,
+      subject: 'Reset your SmartMind POS password',
+      text: `${safeGreeting}\n\nReset your SmartMind POS password for ${rawEmail} using this link:\n${brandedResetUrl}\n\nIf you did not request this, you can safely ignore this email.\n\nSmartMind POS Team`,
+      html: htmlBody,
+    });
+
+    return {
+      status: 'ok',
+      message: 'If an account exists for that email, a password reset link has been sent.',
+    };
+  }
+);
+
 export const CLOUD_FUNCTIONS_MANIFEST = {
   runtime: 'nodejs22',
   region: RESOLVED_DEPLOYMENT_REGION,
@@ -234,5 +362,6 @@ export const CLOUD_FUNCTIONS_MANIFEST = {
     'getPlatformAdminSupportSession',
     'syncPlatformAdminClaims',
     'grantPlatformAdminRole',
+    'requestBrandedPasswordReset',
   ],
 } as const;

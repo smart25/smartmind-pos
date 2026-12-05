@@ -399,6 +399,14 @@ export const callSyncPosOperation: HttpsCallable<
   'syncPosOperation'
 );
 
+export const callRequestBrandedPasswordReset: HttpsCallable<
+  { email: string },
+  { status: string; message: string }
+> = httpsCallable<{ email: string }, { status: string; message: string }>(
+  functions,
+  'requestBrandedPasswordReset'
+);
+
 export const callStartPlatformAdminSupportSession: HttpsCallable<
   StartPlatformAdminSupportSessionRequest,
   PlatformAdminSupportSessionResponse

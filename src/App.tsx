@@ -43,6 +43,7 @@ import {
 } from './types/pos';
 import { SubscriptionStatusBanner } from './components/subscription/SubscriptionStatusBanner';
 import { SubscriptionExpiredScreen } from './components/subscription/SubscriptionExpiredScreen';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import {
   checkShopQuota,
   checkStaffQuota,
@@ -590,6 +591,19 @@ export default function App() {
     if (liveResolution?.user) return liveResolution.user;
     return EMPTY_USER_FALLBACK;
   }, [users, currentUserId, dataMode, defaultDemoOwner, liveResolution]);
+
+  const [pendingResetOobCode, setPendingResetOobCode] = useState<string | null>(
+    () => {
+      if (typeof window === 'undefined') return null;
+      const params = new URLSearchParams(window.location.search);
+      const code = params.get('oobCode');
+      const mode = params.get('mode');
+      const isResetPath =
+        window.location.pathname.includes('reset-password') ||
+        mode === 'resetPassword';
+      return isResetPath && code ? code : null;
+    }
+  );
 
   const [sessionStage, setSessionStage] = useState<SessionStage>(() => {
     if (dataMode === 'demo') {
@@ -5575,6 +5589,23 @@ useEffect(() => {
       }
     />
   );
+
+  // =========================================================================
+  // BRANDED PASSWORD RESET ROUTE (/reset-password?oobCode=...)
+  // =========================================================================
+  if (pendingResetOobCode) {
+    return (
+      <ResetPasswordPage
+        oobCode={pendingResetOobCode}
+        onReturnToLogin={() => {
+          setPendingResetOobCode(null);
+          if (typeof window !== 'undefined' && window.history?.replaceState) {
+            window.history.replaceState({}, document.title, '/');
+          }
+        }}
+      />
+    );
+  }
 
   // =========================================================================
   // STAGE 1: LOGIN
