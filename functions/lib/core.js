@@ -46,6 +46,7 @@ exports.executeEndPlatformAdminSupportSession = executeEndPlatformAdminSupportSe
 exports.executeGetPlatformAdminSupportSession = executeGetPlatformAdminSupportSession;
 exports.executeProvisionBusinessAndPrimaryOwner = executeProvisionBusinessAndPrimaryOwner;
 exports.executeRepairBusinessOwnerAuth = executeRepairBusinessOwnerAuth;
+exports.evaluateServerSubscriptionLock = evaluateServerSubscriptionLock;
 exports.executeSyncPosOperation = executeSyncPosOperation;
 exports.executeInviteAuthorizedStaff = executeInviteAuthorizedStaff;
 exports.executeSetTenantStatus = executeSetTenantStatus;
@@ -1512,6 +1513,59 @@ async function executeRepairBusinessOwnerAuth(dbDriver, authDirectory, auth, inp
 // ============================================================================
 // 2. PRIVILEGED POS TRANSACTION SYNCHRONIZATION (syncPosOperation)
 // ============================================================================
+function addDaysToYmdServer(ymd, days) {
+    const parts = String(ymd || '').split('-').map(Number);
+    if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) {
+        return new Date().toISOString().slice(0, 10);
+    }
+    const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+    dt.setUTCDate(dt.getUTCDate() + Math.trunc(days));
+    return dt.toISOString().slice(0, 10);
+}
+/**
+ * Evaluates a `tenant_subscriptions/{businessId}` document server-side so expired
+ * or suspended licenses cannot bypass client-side UI lockouts.
+ * Respects both `gracePeriodDays` and post-expiry `graceExtensionUntil` overrides.
+ */
+function evaluateServerSubscriptionLock(sub, todayYmd = new Date().toISOString().slice(0, 10)) {
+    if (!sub || typeof sub !== 'object') {
+        return { blocked: false };
+    }
+    if (sub.status === 'suspended') {
+        return {
+            blocked: true,
+            reason: 'SUBSCRIPTION_SUSPENDED: Business license is suspended. Contact SmartMind POS support to reactivate.',
+        };
+    }
+    const renewalDate = typeof sub.renewalDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(sub.renewalDate)
+        ? sub.renewalDate
+        : null;
+    if (!renewalDate) {
+        if (sub.status === 'expired') {
+            return {
+                blocked: true,
+                reason: 'SUBSCRIPTION_EXPIRED: Business subscription has expired. Please renew to continue syncing POS operations.',
+            };
+        }
+        return { blocked: false };
+    }
+    const graceDays = Math.max(0, Number(sub.gracePeriodDays ?? 0) || 0);
+    const standardGraceEnd = addDaysToYmdServer(renewalDate, graceDays);
+    const graceExtensionUntil = typeof sub.graceExtensionUntil === 'string' &&
+        /^\d{4}-\d{2}-\d{2}$/.test(sub.graceExtensionUntil)
+        ? sub.graceExtensionUntil
+        : '';
+    const effectiveGraceEnd = graceExtensionUntil && graceExtensionUntil > standardGraceEnd
+        ? graceExtensionUntil
+        : standardGraceEnd;
+    if (todayYmd > effectiveGraceEnd) {
+        return {
+            blocked: true,
+            reason: `SUBSCRIPTION_EXPIRED: Subscription and grace period ended on ${effectiveGraceEnd}. Please renew to resume POS operations.`,
+        };
+    }
+    return { blocked: false };
+}
 async function executeSyncPosOperation(dbDriver, auth, req) {
     const expectedDatabaseId = resolveCurrentEnvironment().databaseId;
     if (dbDriver.databaseId !== expectedDatabaseId) {
@@ -1681,7 +1735,21 @@ async function executeSyncPosOperation(dbDriver, auth, req) {
                 errorMessage: 'FORBIDDEN_INSUFFICIENT_ROLE: Cashiers are only authorized to synchronize POS sales.',
             };
         }
-        // STEP 2: Idempotency check â€” prevent duplicate sale creation or double stock deduction
+        // Server-side subscription lockout enforcement (cannot be bypassed by modified clients)
+        if (!isPlatformAdmin) {
+            const tenantSubscriptionDoc = await tx.getDoc(`tenant_subscriptions/${req.businessId}`);
+            const subLock = evaluateServerSubscriptionLock(tenantSubscriptionDoc);
+            if (subLock.blocked) {
+                return {
+                    outcome: 'rejected_unauthorized',
+                    status: 'failed',
+                    databaseId: dbDriver.databaseId,
+                    errorMessage: subLock.reason ||
+                        'SUBSCRIPTION_EXPIRED: Subscription expired. Please renew to resume POS operations.',
+                };
+            }
+        }
+        // STEP 2: Idempotency check — prevent duplicate sale creation or double stock deduction
         const syncOpPath = `businesses/${req.businessId}/shops/${req.shopId}/sync_operations/${req.idempotencyKey}`;
         const existingSyncOp = await tx.getDoc(syncOpPath);
         if (existingSyncOp) {

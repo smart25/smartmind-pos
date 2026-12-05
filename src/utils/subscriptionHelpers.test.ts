@@ -9,6 +9,7 @@ import {
   evaluateSubscriptionAccess,
 } from './subscriptionHelpers';
 import { BusinessSubscription } from '../types/pos';
+import { evaluateServerSubscriptionLock } from '../../functions/src/core';
 
 const baseSub: BusinessSubscription = {
   businessId: 'biz-live-0001',
@@ -95,4 +96,28 @@ test('Shop and Staff quota checks block exceeding tier limits', () => {
   assert.equal(checkShopQuota(baseSub, 1).allowed, false);
   assert.equal(checkStaffQuota(baseSub, 4).allowed, true);
   assert.equal(checkStaffQuota(baseSub, 5).allowed, false);
+});
+
+test('Server-side evaluateServerSubscriptionLock blocks expired/suspended licenses and honors grace extensions', () => {
+  // Missing subscription doc (legacy tenant) -> allowed
+  assert.equal(evaluateServerSubscriptionLock(null, '2026-12-15').blocked, false);
+
+  // Within initial 7-day grace period -> allowed
+  assert.equal(evaluateServerSubscriptionLock(baseSub, '2026-12-08').blocked, false);
+
+  // Past initial 7-day grace period -> blocked
+  const expiredRes = evaluateServerSubscriptionLock(baseSub, '2026-12-09');
+  assert.equal(expiredRes.blocked, true);
+  assert.match(expiredRes.reason || '', /SUBSCRIPTION_EXPIRED/);
+
+  // Post-expiry grace extension unlocks until graceExtensionUntil
+  const extended = { ...baseSub, status: 'grace_period', graceExtensionUntil: '2026-12-16' };
+  assert.equal(evaluateServerSubscriptionLock(extended, '2026-12-12').blocked, false);
+  assert.equal(evaluateServerSubscriptionLock(extended, '2026-12-17').blocked, true);
+
+  // Suspended -> always blocked even if renewalDate is in the future
+  const suspended = { ...baseSub, status: 'suspended', renewalDate: '2027-12-31' };
+  const suspRes = evaluateServerSubscriptionLock(suspended, '2026-12-01');
+  assert.equal(suspRes.blocked, true);
+  assert.match(suspRes.reason || '', /SUBSCRIPTION_SUSPENDED/);
 });
