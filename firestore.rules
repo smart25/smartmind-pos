@@ -945,7 +945,7 @@ service cloud.firestore {
         allow get, list: if isPlatformAdmin() || isBusinessOwnerOf(businessId) || (
           hasActiveProfile() &&
           getUserProfile().businessId == businessId &&
-          (hasCataloguePermission() || hasInventoryAdjustmentPermission() || hasShopReportPermission())
+          (hasCataloguePermission() || hasInventoryAdjustmentPermission() || hasAnyUserPermission(['view_shop_reports', 'view_business_reports']))
         );
         allow create, update: if isPlatformAdmin() || isBusinessOwnerOf(businessId) || (
           hasActiveProfile() &&
@@ -960,7 +960,7 @@ service cloud.firestore {
         allow get, list: if isPlatformAdmin() || isBusinessOwnerOf(businessId) || (
           hasActiveProfile() &&
           getUserProfile().businessId == businessId &&
-          (hasCataloguePermission() || hasInventoryAdjustmentPermission() || hasShopReportPermission())
+          (hasCataloguePermission() || hasInventoryAdjustmentPermission() || hasAnyUserPermission(['view_shop_reports', 'view_business_reports']))
         );
         allow create, update: if isPlatformAdmin() || isBusinessOwnerOf(businessId) || (
           hasActiveProfile() &&
