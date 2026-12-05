@@ -944,11 +944,13 @@ service cloud.firestore {
       match /suppliers/{supplierId} {
         allow get, list: if isPlatformAdmin() || isBusinessOwnerOf(businessId) || (
           hasActiveProfile() &&
-          getUserProfile().businessId == businessId
+          getUserProfile().businessId == businessId &&
+          (hasCataloguePermission() || hasInventoryAdjustmentPermission() || hasShopReportPermission())
         );
         allow create, update: if isPlatformAdmin() || isBusinessOwnerOf(businessId) || (
           hasActiveProfile() &&
-          getUserProfile().businessId == businessId
+          getUserProfile().businessId == businessId &&
+          (hasCataloguePermission() || hasInventoryAdjustmentPermission())
         );
         allow delete: if isPlatformAdmin() || isBusinessOwnerOf(businessId);
       }
@@ -957,11 +959,13 @@ service cloud.firestore {
       match /supplier_supplies/{supplyId} {
         allow get, list: if isPlatformAdmin() || isBusinessOwnerOf(businessId) || (
           hasActiveProfile() &&
-          getUserProfile().businessId == businessId
+          getUserProfile().businessId == businessId &&
+          (hasCataloguePermission() || hasInventoryAdjustmentPermission() || hasShopReportPermission())
         );
         allow create, update: if isPlatformAdmin() || isBusinessOwnerOf(businessId) || (
           hasActiveProfile() &&
-          getUserProfile().businessId == businessId
+          getUserProfile().businessId == businessId &&
+          (hasCataloguePermission() || hasInventoryAdjustmentPermission())
         );
         allow delete: if isPlatformAdmin() || isBusinessOwnerOf(businessId);
       }
