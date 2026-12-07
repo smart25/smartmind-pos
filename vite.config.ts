@@ -228,6 +228,7 @@ export default defineConfig(({ mode }) => {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           globIgnores: ['**/*.zip', '**/*.tar.gz'],
+          navigateFallbackDenylist: [/^\/download\//],
         },
         devOptions: {
           enabled: false,
