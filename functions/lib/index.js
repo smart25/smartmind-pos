@@ -48,7 +48,7 @@ var __exportStar = (this && this.__exportStar) || function(m, exports) {
     for (var p in m) if (p !== "default" && !Object.prototype.hasOwnProperty.call(exports, p)) __createBinding(exports, m, p);
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.CLOUD_FUNCTIONS_MANIFEST = exports.requestBrandedPasswordReset = exports.grantPlatformAdminRole = exports.syncPlatformAdminClaims = exports.resetUserPassword = exports.getPlatformAdminSupportSession = exports.endPlatformAdminSupportSession = exports.startPlatformAdminSupportSession = exports.setTenantStatus = exports.inviteAuthorizedStaff = exports.syncShopOperation = exports.syncPosOperation = exports.repairBusinessOwnerAuth = exports.provisionBusinessAndPrimaryOwner = exports.CLOUD_FUNCTIONS_REGION = exports.RESOLVED_FIRESTORE_DATABASE_ID = exports.RESOLVED_DEPLOYMENT_REGION = void 0;
+exports.CLOUD_FUNCTIONS_MANIFEST = exports.downloadLatestInstaller = exports.requestBrandedPasswordReset = exports.grantPlatformAdminRole = exports.syncPlatformAdminClaims = exports.resetUserPassword = exports.getPlatformAdminSupportSession = exports.endPlatformAdminSupportSession = exports.startPlatformAdminSupportSession = exports.setTenantStatus = exports.inviteAuthorizedStaff = exports.syncShopOperation = exports.syncPosOperation = exports.repairBusinessOwnerAuth = exports.provisionBusinessAndPrimaryOwner = exports.CLOUD_FUNCTIONS_REGION = exports.RESOLVED_FIRESTORE_DATABASE_ID = exports.RESOLVED_DEPLOYMENT_REGION = void 0;
 const https_1 = require("firebase-functions/v2/https");
 const params_1 = require("firebase-functions/params");
 const nodemailer = __importStar(require("nodemailer"));
@@ -186,6 +186,72 @@ exports.requestBrandedPasswordReset = (0, https_1.onCall)({
         message: 'If an account exists for that email, a password reset link has been sent.',
     };
 });
+let cachedLatestRelease = null;
+/**
+ * Permanent branded "Always Latest" download redirector mounted at
+ * https://pos.smartmindconcept.com/download/{windows|mac-arm64|mac-intel|mac|android|ios}
+ */
+exports.downloadLatestInstaller = (0, https_1.onRequest)({
+    region: exports.RESOLVED_DEPLOYMENT_REGION,
+    invoker: 'public',
+}, async (req, res) => {
+    const rawPath = (req.path || '').toLowerCase().replace(/\/+$/, '');
+    const segment = rawPath.split('/').pop() || '';
+    if (segment === 'android' || segment === 'ios' || segment === 'iphone' || segment === 'web') {
+        res.redirect(302, 'https://pos.smartmindconcept.com');
+        return;
+    }
+    const fallbackReleasePage = 'https://github.com/smart25/smartmind-pos/releases/latest';
+    try {
+        const now = Date.now();
+        let assets = cachedLatestRelease && now - cachedLatestRelease.fetchedAt < 5 * 60 * 1000
+            ? cachedLatestRelease.assets
+            : null;
+        if (!assets) {
+            const ghRes = await fetch('https://api.github.com/repos/smart25/smartmind-pos/releases/latest', {
+                headers: {
+                    Accept: 'application/vnd.github+json',
+                    'User-Agent': 'SmartMind-POS-Download-Redirector',
+                },
+            });
+            if (ghRes.ok) {
+                const data = await ghRes.json();
+                if (Array.isArray(data?.assets)) {
+                    const parsedAssets = data.assets.map((a) => ({
+                        name: String(a.name || ''),
+                        browser_download_url: String(a.browser_download_url || ''),
+                    }));
+                    assets = parsedAssets;
+                    cachedLatestRelease = { fetchedAt: now, assets: parsedAssets };
+                }
+            }
+        }
+        if (assets && assets.length > 0) {
+            let matched;
+            if (segment === 'windows' || segment === 'win' || segment === 'exe') {
+                matched = assets.find((a) => a.name.toLowerCase().endsWith('.exe'));
+            }
+            else if (segment === 'mac-arm64' || segment === 'mac-silicon' || segment === 'mac') {
+                matched =
+                    assets.find((a) => a.name.toLowerCase().endsWith('.dmg') &&
+                        a.name.toLowerCase().includes('arm64')) || assets.find((a) => a.name.toLowerCase().endsWith('.dmg'));
+            }
+            else if (segment === 'mac-intel' || segment === 'mac-x64') {
+                matched = assets.find((a) => a.name.toLowerCase().endsWith('.dmg') &&
+                    !a.name.toLowerCase().includes('arm64'));
+            }
+            if (matched?.browser_download_url) {
+                res.set('Cache-Control', 'public, max-age=300');
+                res.redirect(302, matched.browser_download_url);
+                return;
+            }
+        }
+    }
+    catch (err) {
+        console.error('[downloadLatestInstaller] Failed to resolve latest GitHub release:', err);
+    }
+    res.redirect(302, fallbackReleasePage);
+});
 exports.CLOUD_FUNCTIONS_MANIFEST = {
     runtime: 'nodejs22',
     region: exports.RESOLVED_DEPLOYMENT_REGION,
@@ -209,6 +275,7 @@ exports.CLOUD_FUNCTIONS_MANIFEST = {
         'syncPlatformAdminClaims',
         'grantPlatformAdminRole',
         'requestBrandedPasswordReset',
+        'downloadLatestInstaller',
     ],
 };
 //# sourceMappingURL=index.js.map

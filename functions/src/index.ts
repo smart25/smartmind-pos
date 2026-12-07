@@ -11,7 +11,7 @@
  * It contains NO silent fallback to ensure full compliance with the fail-closed deployment policy.
  */
 
-import { onCall, HttpsError } from 'firebase-functions/v2/https';
+import { onCall, onRequest, HttpsError } from 'firebase-functions/v2/https';
 import { defineSecret } from 'firebase-functions/params';
 import * as nodemailer from 'nodemailer';
 import {
@@ -340,6 +340,95 @@ export const requestBrandedPasswordReset = onCall(
   }
 );
 
+let cachedLatestRelease: {
+  fetchedAt: number;
+  assets: Array<{ name: string; browser_download_url: string }>;
+} | null = null;
+
+/**
+ * Permanent branded "Always Latest" download redirector mounted at
+ * https://pos.smartmindconcept.com/download/{windows|mac-arm64|mac-intel|mac|android|ios}
+ */
+export const downloadLatestInstaller = onRequest(
+  {
+    region: RESOLVED_DEPLOYMENT_REGION,
+    invoker: 'public',
+  },
+  async (req, res) => {
+    const rawPath = (req.path || '').toLowerCase().replace(/\/+$/, '');
+    const segment = rawPath.split('/').pop() || '';
+
+    if (segment === 'android' || segment === 'ios' || segment === 'iphone' || segment === 'web') {
+      res.redirect(302, 'https://pos.smartmindconcept.com');
+      return;
+    }
+
+    const fallbackReleasePage = 'https://github.com/smart25/smartmind-pos/releases/latest';
+
+    try {
+      const now = Date.now();
+      let assets = cachedLatestRelease && now - cachedLatestRelease.fetchedAt < 5 * 60 * 1000
+        ? cachedLatestRelease.assets
+        : null;
+
+      if (!assets) {
+        const ghRes = await fetch(
+          'https://api.github.com/repos/smart25/smartmind-pos/releases/latest',
+          {
+            headers: {
+              Accept: 'application/vnd.github+json',
+              'User-Agent': 'SmartMind-POS-Download-Redirector',
+            },
+          }
+        );
+        if (ghRes.ok) {
+          const data: any = await ghRes.json();
+          if (Array.isArray(data?.assets)) {
+            const parsedAssets: Array<{ name: string; browser_download_url: string }> =
+              data.assets.map((a: any) => ({
+                name: String(a.name || ''),
+                browser_download_url: String(a.browser_download_url || ''),
+              }));
+            assets = parsedAssets;
+            cachedLatestRelease = { fetchedAt: now, assets: parsedAssets };
+          }
+        }
+      }
+
+      if (assets && assets.length > 0) {
+        let matched: { name: string; browser_download_url: string } | undefined;
+
+        if (segment === 'windows' || segment === 'win' || segment === 'exe') {
+          matched = assets.find((a) => a.name.toLowerCase().endsWith('.exe'));
+        } else if (segment === 'mac-arm64' || segment === 'mac-silicon' || segment === 'mac') {
+          matched =
+            assets.find(
+              (a) =>
+                a.name.toLowerCase().endsWith('.dmg') &&
+                a.name.toLowerCase().includes('arm64')
+            ) || assets.find((a) => a.name.toLowerCase().endsWith('.dmg'));
+        } else if (segment === 'mac-intel' || segment === 'mac-x64') {
+          matched = assets.find(
+            (a) =>
+              a.name.toLowerCase().endsWith('.dmg') &&
+              !a.name.toLowerCase().includes('arm64')
+          );
+        }
+
+        if (matched?.browser_download_url) {
+          res.set('Cache-Control', 'public, max-age=300');
+          res.redirect(302, matched.browser_download_url);
+          return;
+        }
+      }
+    } catch (err) {
+      console.error('[downloadLatestInstaller] Failed to resolve latest GitHub release:', err);
+    }
+
+    res.redirect(302, fallbackReleasePage);
+  }
+);
+
 export const CLOUD_FUNCTIONS_MANIFEST = {
   runtime: 'nodejs22',
   region: RESOLVED_DEPLOYMENT_REGION,
@@ -363,5 +452,6 @@ export const CLOUD_FUNCTIONS_MANIFEST = {
     'syncPlatformAdminClaims',
     'grantPlatformAdminRole',
     'requestBrandedPasswordReset',
+    'downloadLatestInstaller',
   ],
 } as const;
