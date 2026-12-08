@@ -32,6 +32,10 @@ contextBridge.exposeInMainWorld('smartmindDesktopApi', {
   startDownloadUpdate: () => ipcRenderer.invoke('smartmind:start-download-update'),
   quitAndInstallUpdate: () => ipcRenderer.invoke('smartmind:quit-and-install-update'),
 
+  // Touch-Screen POS: Trigger native Windows Touch Keyboard
+  openTouchKeyboard: (): Promise<{ opened: boolean; reason?: string }> =>
+    ipcRenderer.invoke('smartmind:open-touch-keyboard'),
+
   onUpdateChecking: (callback: () => void) => {
     const handler = () => callback();
     ipcRenderer.on('smartmind:update-checking', handler);

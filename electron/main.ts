@@ -614,6 +614,32 @@ function registerIpcHandlers(): void {
     if (isDev || !autoUpdater) return;
     autoUpdater.quitAndInstall(false, true);
   });
+
+  // Touch-Screen POS: Launch native Windows Touch Keyboard (TabTip.exe) on touch taps
+  ipcMain.handle('smartmind:open-touch-keyboard', async () => {
+    if (process.platform !== 'win32') {
+      return { opened: false, reason: 'non_windows' };
+    }
+    const commonFiles =
+      process.env.CommonProgramFiles || 'C:\\Program Files\\Common Files';
+    const candidates = [
+      path.join(commonFiles, 'microsoft shared', 'ink', 'TabTip.exe'),
+      'C:\\Program Files\\Common Files\\microsoft shared\\ink\\TabTip.exe',
+    ];
+    const tabTipPath = candidates.find((p) => fs.existsSync(p));
+    if (!tabTipPath) {
+      return { opened: false, reason: 'tabtip_not_found' };
+    }
+    try {
+      const errMsg = await shell.openPath(tabTipPath);
+      if (errMsg) {
+        return { opened: false, reason: errMsg };
+      }
+      return { opened: true };
+    } catch (err: any) {
+      return { opened: false, reason: err?.message || 'open_failed' };
+    }
+  });
 }
 
 // App lifecycle

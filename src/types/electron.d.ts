@@ -70,6 +70,9 @@ export interface SmartmindDesktopApi {
   onUpdateDownloaded?: (callback: (info: { version: string; releaseNotes?: string }) => void) => () => void;
   onUpdateError?: (callback: (err: { message: string }) => void) => () => void;
 
+  /** Launch native Windows Touch Keyboard (TabTip.exe) on touch-screen POS terminals. */
+  openTouchKeyboard?: () => Promise<{ opened: boolean; reason?: string }>;
+
   sqlite?: ElectronSqliteBridge;
 }
 
