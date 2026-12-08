@@ -4818,6 +4818,9 @@ useEffect(() => {
         | 'enableTableTabs'
         | 'enableVipSurcharge'
         | 'vipSurchargePercent'
+        | 'enableKitchenOrderPrinting'
+        | 'kitchenCategoryNames'
+        | 'kitchenPrinterRouting'
       >
     >
   ) => {
@@ -6321,6 +6324,14 @@ useEffect(() => {
                 key={activeShop.id}
                 business={activeBusiness}
                 activeShop={activeShop}
+                shopCategoryNames={Array.from(
+                  new Set([
+                    ...activeShopCategories.map((c) => c.name),
+                    ...activeShopProducts
+                      .map((p) => p.categoryName)
+                      .filter(Boolean),
+                  ])
+                )}
                 allUsers={businessUsers}
                 currentUser={currentUser}
                 connectivity={connectivitySnapshot}

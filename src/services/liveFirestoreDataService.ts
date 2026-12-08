@@ -1689,6 +1689,17 @@ export class FirestoreCloudStoreProvider implements LiveCloudStoreProvider {
         typeof d.enableVipSurcharge === 'boolean' ? d.enableVipSurcharge : false,
       vipSurchargePercent:
         typeof d.vipSurchargePercent === 'number' ? d.vipSurchargePercent : 20,
+      enableKitchenOrderPrinting:
+        typeof d.enableKitchenOrderPrinting === 'boolean'
+          ? d.enableKitchenOrderPrinting
+          : false,
+      kitchenCategoryNames: Array.isArray(d.kitchenCategoryNames)
+        ? d.kitchenCategoryNames.map((c: any) => String(c)).filter(Boolean)
+        : [],
+      kitchenPrinterRouting:
+        d.kitchenPrinterRouting === 'dedicated_printer'
+          ? 'dedicated_printer'
+          : 'same_as_receipt',
       createdAt: d.createdAt || new Date().toISOString(),
       pendingSyncCount: 0,
       lastSyncedAt: d.updatedAt || 'Cloud Synced',
@@ -2498,6 +2509,21 @@ export class FirestoreCloudStoreProvider implements LiveCloudStoreProvider {
     }
     if (typeof shop.vipSurchargePercent === 'number') {
       payload.vipSurchargePercent = Math.min(100, Math.max(0, shop.vipSurchargePercent));
+    }
+    if (typeof shop.enableKitchenOrderPrinting === 'boolean') {
+      payload.enableKitchenOrderPrinting = shop.enableKitchenOrderPrinting;
+    }
+    if (Array.isArray(shop.kitchenCategoryNames)) {
+      payload.kitchenCategoryNames = shop.kitchenCategoryNames
+        .map((c) => String(c || '').trim())
+        .filter(Boolean)
+        .slice(0, 50);
+    }
+    if (
+      shop.kitchenPrinterRouting === 'same_as_receipt' ||
+      shop.kitchenPrinterRouting === 'dedicated_printer'
+    ) {
+      payload.kitchenPrinterRouting = shop.kitchenPrinterRouting;
     }
 
     await setDoc(shopRef, payload);

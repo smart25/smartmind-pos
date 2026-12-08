@@ -79,6 +79,8 @@ import {
   resolveEffectivePrinter,
   printSaleReceipt,
   printInterimTabBill,
+  filterKitchenCartItems,
+  printKitchenOrderTicket,
 } from '../utils/receiptPrinter';
 import {
   BarcodeCaptureModal,
@@ -702,6 +704,35 @@ export const PosPage: React.FC<PosPageProps> = ({
       totals.vipSurchargeAmount
     );
 
+    if (shop.enableKitchenOrderPrinting) {
+      const pendingForKitchen = cart
+        .map((it) => ({
+          product: it.product,
+          quantity: Math.max(0, it.quantity - (it.dispatchedQuantity || 0)),
+        }))
+        .filter((it) => it.quantity > 0);
+      const kitchenItems = filterKitchenCartItems(
+        pendingForKitchen,
+        shop.kitchenCategoryNames
+      );
+      if (kitchenItems.length > 0) {
+        void printKitchenOrderTicket({
+          shop,
+          business,
+          orderNumber: newReceipt.receiptNumber,
+          tableOrCustomerLabel:
+            activeTab.tableIdentifier ||
+            activeTab.customerNote.trim() ||
+            selectedCreditCustomer.fullName ||
+            activeTab.label,
+          waiterName: activeTab.serverName || currentUser.fullName,
+          isVip: Boolean(shop.enableVipSurcharge && activeTab.isVip),
+          items: kitchenItems,
+          kitchenNote: activeTab.kitchenNote,
+        });
+      }
+    }
+
     setCompletedReceipt(newReceipt);
     setReceiptPrintFeedback(null);
     const printerSettings = getShopPrinterSettings(shop);
@@ -722,6 +753,7 @@ export const PosPage: React.FC<PosPageProps> = ({
         cart: [],
         discountInput: '0',
         isVip: false,
+        kitchenNote: '',
         status: 'billing',
         pendingPaymentMethod: null,
         amountTenderedInput: '',
@@ -802,9 +834,28 @@ export const PosPage: React.FC<PosPageProps> = ({
       0
     );
 
+    const kitchenRoundItems = shop.enableKitchenOrderPrinting
+      ? filterKitchenCartItems(undispatchedItems, shop.kitchenCategoryNames)
+      : [];
+
+    if (kitchenRoundItems.length > 0) {
+      void printKitchenOrderTicket({
+        shop,
+        business,
+        orderNumber: `KOT-${Date.now().toString().slice(-5)}`,
+        tableOrCustomerLabel: tableLabel,
+        waiterName: activeTab.serverName || currentUser.fullName,
+        isVip: Boolean(shop.enableVipSurcharge && activeTab.isVip),
+        items: kitchenRoundItems,
+        kitchenNote: activeTab.kitchenNote,
+        roundLabel: 'Table Dispatch',
+      });
+    }
+
     updateTab((t) => ({
       ...t,
       lastDispatchedAt: new Date().toISOString(),
+      kitchenNote: kitchenRoundItems.length > 0 ? '' : t.kitchenNote,
       cart: t.cart.map((item) => ({
         ...item,
         dispatchedQuantity: item.quantity,
@@ -813,7 +864,10 @@ export const PosPage: React.FC<PosPageProps> = ({
 
     setTabFeedback({
       type: 'success',
-      message: `Dispatched ${totalDispatchedCount} item(s) to ${tableLabel}. Stock deducted from inventory.`,
+      message:
+        kitchenRoundItems.length > 0
+          ? `Dispatched ${totalDispatchedCount} item(s) to ${tableLabel} & printed Kitchen Copy (${kitchenRoundItems.length} kitchen item${kitchenRoundItems.length === 1 ? '' : 's'}).`
+          : `Dispatched ${totalDispatchedCount} item(s) to ${tableLabel}. Stock deducted from inventory.`,
     });
   };
 
@@ -1324,6 +1378,33 @@ export const PosPage: React.FC<PosPageProps> = ({
     if (printerSettings.autoPrintOnSale) {
       void handlePrintCompletedReceipt(newReceipt);
     }
+    if (shop.enableKitchenOrderPrinting) {
+      const pendingForKitchen = cart
+        .map((it) => ({
+          product: it.product,
+          quantity: Math.max(0, it.quantity - (it.dispatchedQuantity || 0)),
+        }))
+        .filter((it) => it.quantity > 0);
+      const kitchenItems = filterKitchenCartItems(
+        pendingForKitchen,
+        shop.kitchenCategoryNames
+      );
+      if (kitchenItems.length > 0) {
+        void printKitchenOrderTicket({
+          shop,
+          business,
+          orderNumber: newReceipt.receiptNumber,
+          tableOrCustomerLabel:
+            activeTab.tableIdentifier ||
+            activeTab.customerNote.trim() ||
+            activeTab.label,
+          waiterName: activeTab.serverName || currentUser.fullName,
+          isVip: Boolean(shop.enableVipSurcharge && activeTab.isVip),
+          items: kitchenItems,
+          kitchenNote: activeTab.kitchenNote,
+        });
+      }
+    }
     setActivePaymentModal(null);
 
     if (tabs.length > 1) {
@@ -1339,6 +1420,7 @@ export const PosPage: React.FC<PosPageProps> = ({
         cart: [],
         discountInput: '0',
         isVip: false,
+        kitchenNote: '',
         status: 'billing',
         pendingPaymentMethod: null,
         amountTenderedInput: '',
@@ -2801,6 +2883,27 @@ export const PosPage: React.FC<PosPageProps> = ({
                 className="w-full px-2.5 py-1.5 text-xs bg-slate-800/90 border border-slate-700 rounded-md text-white placeholder:text-slate-400 focus:outline-none focus:border-emerald-400"
               />
             </div>
+
+            {/* Optional Kitchen Preparation Note (only shown when Kitchen Order Printing is ON & cart has kitchen items) */}
+            {shop.enableKitchenOrderPrinting &&
+              filterKitchenCartItems(cart, shop.kitchenCategoryNames).length >
+                0 && (
+                <div className="flex items-center gap-2 pt-1">
+                  <label htmlFor="pos-kitchen-note" className="sr-only">
+                    Kitchen Preparation Note for {activeTab.label}
+                  </label>
+                  <input
+                    id="pos-kitchen-note"
+                    type="text"
+                    value={activeTab.kitchenNote || ''}
+                    onChange={(e) =>
+                      updateTab((t) => ({ ...t, kitchenNote: e.target.value }))
+                    }
+                    placeholder="Kitchen note (e.g. Extra pepper, no onions, well grilled)..."
+                    className="w-full px-2.5 py-1.5 text-xs bg-orange-950/70 border border-orange-500/60 rounded-md text-orange-100 placeholder:text-orange-300/80 focus:outline-none focus:border-orange-400"
+                  />
+                </div>
+              )}
           </div>
 
           {/* Dispatch to Table Banner (Option 1: Immediate Stock Deduction) */}

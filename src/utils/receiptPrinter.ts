@@ -778,3 +778,354 @@ export async function printInterimTabBill(options: {
     failureReason: 'No printer interface available.',
   };
 }
+
+export interface KitchenOrderItem {
+  name: string;
+  quantity: number;
+  unit?: string;
+  categoryName?: string;
+}
+
+/**
+ * Filters cart items to only those belonging to the shop's selected kitchen categories.
+ * Matches case-insensitively by categoryName. Returns [] if no kitchen categories are configured.
+ */
+export function filterKitchenCartItems(
+  items: Array<{
+    product: { name: string; unit?: string; categoryName?: string };
+    quantity: number;
+  }>,
+  kitchenCategoryNames?: string[]
+): KitchenOrderItem[] {
+  if (!Array.isArray(kitchenCategoryNames) || kitchenCategoryNames.length === 0) {
+    return [];
+  }
+  const normalizedSet = new Set(
+    kitchenCategoryNames
+      .map((c) => String(c || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
+  if (normalizedSet.size === 0) return [];
+
+  const matched: KitchenOrderItem[] = [];
+  for (const item of items) {
+    if (!item || item.quantity <= 0) continue;
+    const cat = String(item.product.categoryName || '').trim().toLowerCase();
+    if (cat && normalizedSet.has(cat)) {
+      matched.push({
+        name: item.product.name,
+        quantity: item.quantity,
+        unit: item.product.unit,
+        categoryName: item.product.categoryName,
+      });
+    }
+  }
+  return matched;
+}
+
+/**
+ * Generates a bold, chef-friendly Kitchen Order Ticket (KOT) thermal slip HTML
+ * containing ONLY kitchen items (no prices, no non-kitchen drinks) and any Kitchen Note.
+ */
+export function generateKitchenOrderTicketHtml(options: {
+  shop: Shop;
+  business: Business;
+  orderNumber: string;
+  tableOrCustomerLabel: string;
+  waiterName: string;
+  isVip?: boolean;
+  items: KitchenOrderItem[];
+  kitchenNote?: string;
+  roundLabel?: string;
+  paperWidth?: '80mm' | '58mm';
+}): string {
+  const {
+    shop,
+    orderNumber,
+    tableOrCustomerLabel,
+    waiterName,
+    isVip,
+    items,
+    kitchenNote,
+    roundLabel,
+    paperWidth = '80mm',
+  } = options;
+
+  const rollWidth = paperWidth === '58mm' ? '48mm' : '72mm';
+  const nowStr = new Date().toLocaleString('en-NG', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
+  const cleanNote = (kitchenNote || '').trim();
+
+  return `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Kitchen Order - ${escapeHtml(orderNumber)}</title>
+  <style>
+    @page {
+      margin: 0;
+      size: ${paperWidth} auto;
+    }
+    body {
+      font-family: Arial, 'Segoe UI', Tahoma, sans-serif;
+      font-size: ${paperWidth === '58mm' ? '12px' : '13px'};
+      font-weight: 700;
+      line-height: 1.35;
+      color: #000000;
+      background: #ffffff;
+      width: ${rollWidth};
+      margin: 0 auto;
+      padding: 4mm 2mm;
+      -webkit-print-color-adjust: exact;
+    }
+    .header {
+      text-align: center;
+      border-bottom: 2px solid #000000;
+      padding-bottom: 6px;
+      margin-bottom: 8px;
+    }
+    .kot-title {
+      font-size: ${paperWidth === '58mm' ? '15px' : '17px'};
+      font-weight: 900;
+      letter-spacing: 1px;
+      margin: 0;
+    }
+    .vip-badge {
+      display: inline-block;
+      margin-top: 4px;
+      padding: 2px 8px;
+      border: 2px solid #000000;
+      font-size: 12px;
+      font-weight: 900;
+      letter-spacing: 1px;
+    }
+    .meta {
+      font-size: ${paperWidth === '58mm' ? '11px' : '12px'};
+      margin-bottom: 8px;
+      border-bottom: 1px dashed #000000;
+      padding-bottom: 6px;
+    }
+    .meta div {
+      margin-bottom: 2px;
+    }
+    .items-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 8px;
+    }
+    .items-table th {
+      text-align: left;
+      border-bottom: 1.5px solid #000000;
+      padding: 3px 0;
+      font-size: 11px;
+      text-transform: uppercase;
+    }
+    .items-table td {
+      padding: 5px 0;
+      border-bottom: 1px dotted #000000;
+      vertical-align: top;
+      font-size: ${paperWidth === '58mm' ? '13px' : '14px'};
+      font-weight: 800;
+    }
+    .qty-col {
+      width: 38px;
+      font-family: 'Courier New', Courier, monospace;
+      font-size: ${paperWidth === '58mm' ? '14px' : '16px'};
+      font-weight: 900;
+    }
+    .note-box {
+      border: 2px solid #000000;
+      padding: 6px;
+      margin-top: 8px;
+      font-size: 12px;
+    }
+    .note-label {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin-bottom: 2px;
+    }
+    .footer {
+      text-align: center;
+      margin-top: 10px;
+      padding-top: 6px;
+      border-top: 1px dashed #000000;
+      font-size: 10px;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="kot-title">*** KITCHEN ORDER ***</div>
+    <div style="font-size: 11px; margin-top: 2px;">${escapeHtml(shop.name)} (${escapeHtml(shop.code)})</div>
+    ${isVip ? '<div class="vip-badge">VIP SECTION</div>' : ''}
+  </div>
+
+  <div class="meta">
+    <div><strong>Order #:</strong> ${escapeHtml(orderNumber)}${roundLabel ? ` · ${escapeHtml(roundLabel)}` : ''}</div>
+    <div><strong>Table / Customer:</strong> ${escapeHtml(tableOrCustomerLabel)}</div>
+    <div><strong>Waiter / Cashier:</strong> ${escapeHtml(waiterName)}</div>
+    <div><strong>Time:</strong> ${escapeHtml(nowStr)}</div>
+  </div>
+
+  <table class="items-table">
+    <thead>
+      <tr>
+        <th class="qty-col">Qty</th>
+        <th>Kitchen Item</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${items
+        .map(
+          (it) => `
+        <tr>
+          <td class="qty-col">${it.quantity}x</td>
+          <td>${escapeHtml(it.name)}</td>
+        </tr>`
+        )
+        .join('')}
+    </tbody>
+  </table>
+
+  ${
+    cleanNote
+      ? `<div class="note-box">
+           <div class="note-label">Kitchen Preparation Note:</div>
+           <div>${escapeHtml(cleanNote)}</div>
+         </div>`
+      : ''
+  }
+
+  <div class="footer">
+    KITCHEN COPY — NOT A CUSTOMER RECEIPT
+  </div>
+</body>
+</html>`;
+}
+
+/**
+ * Prints a Kitchen Order Ticket (KOT) either to the dedicated Kitchen Printer
+ * (LAN/Network or 2nd USB printer configured in Printer Settings) or to the
+ * shop's standard counter receipt printer.
+ */
+export async function printKitchenOrderTicket(options: {
+  shop: Shop;
+  business: Business;
+  orderNumber: string;
+  tableOrCustomerLabel: string;
+  waiterName: string;
+  isVip?: boolean;
+  items: KitchenOrderItem[];
+  kitchenNote?: string;
+  roundLabel?: string;
+}): Promise<PrintSaleReceiptResult> {
+  const { shop, items } = options;
+  if (!items || items.length === 0) {
+    return {
+      success: false,
+      printerName: 'None',
+      failureReason: 'No kitchen items in this order.',
+    };
+  }
+
+  const printerSettings = getShopPrinterSettings(shop);
+  const paperWidth = printerSettings.thermalPaperWidth || '80mm';
+  const format: 'thermal-58mm' | 'thermal-80mm' =
+    paperWidth === '58mm' ? 'thermal-58mm' : 'thermal-80mm';
+
+  // Resolve target printer: dedicated kitchen printer (Option B) OR counter receipt printer (Option A)
+  let targetPrinterName = '';
+  if (
+    shop.kitchenPrinterRouting === 'dedicated_printer' &&
+    printerSettings.kitchenPrinterId?.trim()
+  ) {
+    targetPrinterName = printerSettings.kitchenPrinterId.trim();
+  } else {
+    const resolved = resolveEffectivePrinter(shop, 'thermal');
+    targetPrinterName = resolved.isAssigned
+      ? resolved.printerName
+      : printerSettings.receiptPrinterId || '';
+  }
+
+  const html = generateKitchenOrderTicketHtml({
+    ...options,
+    paperWidth,
+  });
+
+  const desktopApi =
+    typeof window !== 'undefined' ? window.smartmindDesktopApi : undefined;
+
+  if (desktopApi?.printDocument) {
+    try {
+      const result = await desktopApi.printDocument({
+        printerName: targetPrinterName,
+        format,
+        html,
+        copies: 1,
+      });
+      return {
+        success: result.success,
+        printerName: targetPrinterName || 'Default Printer',
+        failureReason: result.failureReason,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        printerName: targetPrinterName || 'Default Printer',
+        failureReason:
+          error instanceof Error ? error.message : 'Kitchen print failed.',
+      };
+    }
+  }
+
+  // Browser fallback via hidden iframe (never blocked by popup blockers)
+  if (typeof document !== 'undefined') {
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    iframe.style.visibility = 'hidden';
+    document.body.appendChild(iframe);
+
+    const iframeDoc = iframe.contentDocument || iframe.contentWindow?.document;
+    if (iframeDoc && iframe.contentWindow) {
+      iframeDoc.open();
+      iframeDoc.write(html);
+      iframeDoc.close();
+      const cleanup = () => {
+        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+      };
+      setTimeout(() => {
+        try {
+          const win = iframe.contentWindow;
+          if (!win) {
+            cleanup();
+            return;
+          }
+          win.onafterprint = cleanup;
+          win.focus();
+          win.print();
+          setTimeout(cleanup, 60_000);
+        } catch {
+          cleanup();
+        }
+      }, 150);
+      return {
+        success: true,
+        printerName: targetPrinterName || 'System Print Dialog',
+      };
+    }
+  }
+
+  return {
+    success: false,
+    printerName: targetPrinterName || 'None',
+    failureReason: 'No printer interface available.',
+  };
+}

@@ -2421,6 +2421,7 @@ export interface PosCustomerTab {
   discountInput: string;
   discountMode: 'percent' | 'fixed';
   isVip?: boolean;
+  kitchenNote?: string;
   status: 'billing' | 'awaiting_payment' | 'table_active';
   pendingPaymentMethod: PaymentMethod | null;
   amountTenderedInput: string;

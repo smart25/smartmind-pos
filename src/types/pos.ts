@@ -178,6 +178,7 @@ export interface ShopPrinterSettings {
   // Computer-local Windows printer assignments.
   receiptPrinterId?: string;
   a4PrinterId?: string;
+  kitchenPrinterId?: string;
   receiptPrinterMode: ReceiptPrinterMode;
   allowReceiptReprint: boolean;
   thermalPaperWidth: '80mm' | '58mm';
@@ -216,6 +217,9 @@ export interface Shop {
   enableTableTabs?: boolean;
   enableVipSurcharge?: boolean;
   vipSurchargePercent?: number;
+  enableKitchenOrderPrinting?: boolean;
+  kitchenCategoryNames?: string[];
+  kitchenPrinterRouting?: 'same_as_receipt' | 'dedicated_printer';
 }
 
 export interface ProductCategory {

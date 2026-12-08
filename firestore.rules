@@ -300,6 +300,7 @@ service cloud.firestore {
         'receiptHeaderNote', 'receiptFooterNote',
         'vatEnabled', 'printVatOnReceipt', 'description',
         'enableTableTabs', 'enableVipSurcharge', 'vipSurchargePercent',
+        'enableKitchenOrderPrinting', 'kitchenCategoryNames', 'kitchenPrinterRouting',
         'schemaVersion', 'createdAt', 'updatedAt'
       ];
       return data.keys().hasAll(requiredFields) &&
@@ -328,6 +329,9 @@ service cloud.firestore {
         (!('enableTableTabs' in data) || data.enableTableTabs is bool) &&
         (!('enableVipSurcharge' in data) || data.enableVipSurcharge is bool) &&
         (!('vipSurchargePercent' in data) || (data.vipSurchargePercent is number && data.vipSurchargePercent >= 0 && data.vipSurchargePercent <= 100)) &&
+        (!('enableKitchenOrderPrinting' in data) || data.enableKitchenOrderPrinting is bool) &&
+        (!('kitchenCategoryNames' in data) || (data.kitchenCategoryNames is list && data.kitchenCategoryNames.size() <= 50)) &&
+        (!('kitchenPrinterRouting' in data) || data.kitchenPrinterRouting in ['same_as_receipt', 'dedicated_printer']) &&
         data.schemaVersion is int && data.schemaVersion >= 1 &&
         data.createdAt is string && data.createdAt.size() <= 50 &&
         data.updatedAt is string && data.updatedAt.size() <= 50;

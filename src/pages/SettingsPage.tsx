@@ -62,6 +62,7 @@ import {
 interface SettingsPageProps {
   business: Business;
   activeShop: Shop;
+  shopCategoryNames?: string[];
   allUsers: User[];
   currentUser?: User;
   connectivity: ConnectivitySnapshot;
@@ -82,6 +83,9 @@ interface SettingsPageProps {
         | 'enableTableTabs'
         | 'enableVipSurcharge'
         | 'vipSurchargePercent'
+        | 'enableKitchenOrderPrinting'
+        | 'kitchenCategoryNames'
+        | 'kitchenPrinterRouting'
       >
     >
   ) => void;
@@ -109,6 +113,7 @@ type SettingsTab =
 export const SettingsPage: React.FC<SettingsPageProps> = ({
   business,
   activeShop,
+  shopCategoryNames = [],
   allUsers,
   currentUser,
   connectivity,
@@ -185,6 +190,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   );
   const [vipSurchargePercentInput, setVipSurchargePercentInput] =
     useState<string>(() => String(activeShop.vipSurchargePercent ?? 20));
+  const [enableKitchenOrderPrinting, setEnableKitchenOrderPrinting] =
+    useState<boolean>(() => Boolean(activeShop.enableKitchenOrderPrinting ?? false));
+  const [kitchenCategoryNames, setKitchenCategoryNames] = useState<string[]>(
+    () => Array.isArray(activeShop.kitchenCategoryNames) ? activeShop.kitchenCategoryNames : []
+  );
+  const [customKitchenCategoryInput, setCustomKitchenCategoryInput] =
+    useState<string>('');
+  const [kitchenPrinterRouting, setKitchenPrinterRouting] = useState<
+    'same_as_receipt' | 'dedicated_printer'
+  >(() =>
+    activeShop.kitchenPrinterRouting === 'dedicated_printer'
+      ? 'dedicated_printer'
+      : 'same_as_receipt'
+  );
   const [selectedCurrencyCode, setSelectedCurrencyCode] = useState<string>(
     business.currencyCode || BASE_CURRENCY_CODE
   );
@@ -252,11 +271,27 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     );
     setEnableVipSurcharge(Boolean(activeShop.enableVipSurcharge ?? false));
     setVipSurchargePercentInput(String(activeShop.vipSurchargePercent ?? 20));
+    setEnableKitchenOrderPrinting(
+      Boolean(activeShop.enableKitchenOrderPrinting ?? false)
+    );
+    setKitchenCategoryNames(
+      Array.isArray(activeShop.kitchenCategoryNames)
+        ? activeShop.kitchenCategoryNames
+        : []
+    );
+    setKitchenPrinterRouting(
+      activeShop.kitchenPrinterRouting === 'dedicated_printer'
+        ? 'dedicated_printer'
+        : 'same_as_receipt'
+    );
   }, [
     activeShop.id,
     activeShop.enableTableTabs,
     activeShop.enableVipSurcharge,
     activeShop.vipSurchargePercent,
+    activeShop.enableKitchenOrderPrinting,
+    activeShop.kitchenCategoryNames,
+    activeShop.kitchenPrinterRouting,
     activeShop.category,
   ]);
 
@@ -905,7 +940,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       enableTableTabs,
       enableVipSurcharge,
       vipSurchargePercent: parsedVipPercent,
+      enableKitchenOrderPrinting,
+      kitchenCategoryNames,
+      kitchenPrinterRouting,
     });
+    if (enableKitchenOrderPrinting && kitchenPrinterRouting === 'dedicated_printer') {
+      void onSavePrinterSettings(activeShop.id, printerSettings);
+    }
     const option = getCurrencyOptionByCode(selectedCurrencyCode);
     onUpdateBusinessCurrency(business.id, option.code);
     setSavedBanner(
@@ -1557,6 +1598,223 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                       <span className="text-[11px] text-slate-500">
                         e.g. 20 adds +20% as a separate &ldquo;VIP Charge (20%)&rdquo; line on VIP orders &amp; receipts.
                       </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Kitchen Order Ticket (KOT) Printing Setting */}
+                <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-slate-800 text-sm">
+                          Kitchen Order Ticket (KOT) Printing
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                            enableKitchenOrderPrinting
+                              ? 'bg-orange-100 text-orange-900 border border-orange-300'
+                              : 'bg-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {enableKitchenOrderPrinting
+                            ? kitchenPrinterRouting === 'dedicated_printer'
+                              ? 'Dedicated Kitchen Printer'
+                              : 'Same Counter Printer'
+                            : 'Off'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {enableKitchenOrderPrinting
+                          ? 'Automatically prints a chef-friendly Kitchen Copy (no prices) for selected food/grill categories when orders are dispatched or checked out.'
+                          : 'Leave OFF for retail stores, supermarkets, pharmacies, or display-counter restaurants that do not send tickets to a kitchen.'}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setEnableKitchenOrderPrinting(false)}
+                        className={`px-3.5 py-1.5 rounded-lg font-semibold text-xs transition-colors cursor-pointer ${
+                          !enableKitchenOrderPrinting
+                            ? 'bg-slate-800 text-white shadow-xs'
+                            : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        Off
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEnableKitchenOrderPrinting(true)}
+                        className={`px-3.5 py-1.5 rounded-lg font-semibold text-xs transition-colors cursor-pointer ${
+                          enableKitchenOrderPrinting
+                            ? 'bg-orange-600 text-white shadow-xs'
+                            : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        Enable Kitchen Orders
+                      </button>
+                    </div>
+                  </div>
+
+                  {enableKitchenOrderPrinting && (
+                    <div className="pt-3 border-t border-slate-200 space-y-3">
+                      {/* 1. Select Kitchen Categories */}
+                      <div className="space-y-1.5">
+                        <span className="text-xs font-semibold text-slate-700 block">
+                          1. Select Categories That Print to the Kitchen (leave Drinks unchecked):
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {Array.from(
+                            new Set([
+                              ...shopCategoryNames,
+                              ...kitchenCategoryNames,
+                            ])
+                          ).map((catName) => {
+                            const checked = kitchenCategoryNames.some(
+                              (c) => c.toLowerCase() === catName.toLowerCase()
+                            );
+                            return (
+                              <button
+                                key={catName}
+                                type="button"
+                                onClick={() => {
+                                  setKitchenCategoryNames((prev) =>
+                                    checked
+                                      ? prev.filter(
+                                          (c) =>
+                                            c.toLowerCase() !==
+                                            catName.toLowerCase()
+                                        )
+                                      : [...prev, catName]
+                                  );
+                                }}
+                                className={`px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                                  checked
+                                    ? 'bg-orange-600 text-white border-orange-700'
+                                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                                }`}
+                              >
+                                {checked ? '✓ ' : '+ '}
+                                {catName}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="flex items-center gap-1.5 pt-1 max-w-sm">
+                          <input
+                            type="text"
+                            value={customKitchenCategoryInput}
+                            onChange={(e) =>
+                              setCustomKitchenCategoryInput(e.target.value)
+                            }
+                            placeholder="Add category name (e.g. Barbecue, Pepper Soup)"
+                            className="flex-1 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const clean = customKitchenCategoryInput.trim();
+                              if (!clean) return;
+                              setKitchenCategoryNames((prev) =>
+                                prev.some(
+                                  (c) => c.toLowerCase() === clean.toLowerCase()
+                                )
+                                  ? prev
+                                  : [...prev, clean]
+                              );
+                              setCustomKitchenCategoryInput('');
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            Add
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* 2. Choose Kitchen Printer Routing (Coexisting Option A & Option B) */}
+                      <div className="space-y-2 pt-2 border-t border-slate-200/80">
+                        <span className="text-xs font-semibold text-slate-700 block">
+                          2. Where Should Kitchen Orders Print?
+                        </span>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setKitchenPrinterRouting('same_as_receipt')
+                            }
+                            className={`p-2.5 rounded-lg border text-left text-xs transition-colors cursor-pointer ${
+                              kitchenPrinterRouting === 'same_as_receipt'
+                                ? 'bg-orange-50 border-orange-500 text-orange-950 ring-1 ring-orange-400'
+                                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            <div className="font-bold">
+                              Same Printer as Bills / Receipts
+                            </div>
+                            <div className="text-[11px] opacity-80 mt-0.5">
+                              Prints a Kitchen Copy at the counter printer to tear off &amp; take to the kitchen.
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setKitchenPrinterRouting('dedicated_printer')
+                            }
+                            className={`p-2.5 rounded-lg border text-left text-xs transition-colors cursor-pointer ${
+                              kitchenPrinterRouting === 'dedicated_printer'
+                                ? 'bg-orange-50 border-orange-500 text-orange-950 ring-1 ring-orange-400'
+                                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            <div className="font-bold">
+                              Dedicated Kitchen Printer (LAN / USB)
+                            </div>
+                            <div className="text-[11px] opacity-80 mt-0.5">
+                              Sends kitchen items silently to a separate network/USB printer in the kitchen.
+                            </div>
+                          </button>
+                        </div>
+
+                        {kitchenPrinterRouting === 'dedicated_printer' && (
+                          <div className="pt-1 space-y-1">
+                            <label
+                              htmlFor="kitchen-printer-select"
+                              className="text-xs font-semibold text-slate-700 block"
+                            >
+                              Select Dedicated Kitchen Printer (Windows Printer List):
+                            </label>
+                            <select
+                              id="kitchen-printer-select"
+                              value={printerSettings.kitchenPrinterId || ''}
+                              onChange={(e) => {
+                                const nextSettings: ShopPrinterSettings = {
+                                  ...printerSettings,
+                                  kitchenPrinterId: e.target.value,
+                                };
+                                setPrinterSettings(nextSettings);
+                                void onSavePrinterSettings(
+                                  activeShop.id,
+                                  nextSettings
+                                );
+                              }}
+                              className="w-full max-w-md px-3 py-2 text-xs border border-orange-300 rounded-lg bg-white text-slate-900"
+                            >
+                              <option value="">
+                                -- Choose Network/LAN or USB Kitchen Printer --
+                              </option>
+                              {detectedPrinters.map((p) => (
+                                <option key={p.id} value={p.name}>
+                                  {p.name} ({p.connection.toUpperCase()})
+                                </option>
+                              ))}
+                            </select>
+                            <p className="text-[11px] text-slate-500">
+                              Tip: Add your LAN/Ethernet kitchen thermal printer in Windows Printers &amp; Scanners first, then select it here.
+                            </p>
+                          </div>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>

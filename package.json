@@ -4,7 +4,7 @@
   "description": "SmartMind Multi-Shop Point of Sale & Inventory Management System",
   "author": "SmartMind Technologies",
   "private": true,
-  "version": "1.0.19",
+  "version": "1.0.20",
   "type": "module",
   "main": "dist-electron/main.js",
   "scripts": {
