@@ -4,7 +4,7 @@
  */
 
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
-import { LogOut } from 'lucide-react';
+import { LogOut, BellRing, X } from 'lucide-react';
 import {
   AccountStatus,
   AppView,
@@ -50,6 +50,15 @@ import {
   DEFAULT_PLATFORM_BILLING_SETTINGS,
   evaluateSubscriptionAccess,
 } from './utils/subscriptionHelpers';
+import {
+  buildExpiryNotifications,
+  ExpiryAlertMilestone,
+  loadSavedAlertKeys,
+  pruneStaleAlertKeys,
+  saveAlertKeys,
+  summarizeExpiryAlerts,
+  triggerNativeExpiryNotification,
+} from './utils/expiryNotifications';
 import {
   getBusinessSubscription,
   subscribeToBusinessSubscription,
@@ -1425,6 +1434,135 @@ const activeShop = useMemo(() => {
       (p) => p.shopId === activeShop.id && p.businessId === activeBusiness.id
     );
   }, [products, activeShop, activeBusiness.id]);
+
+  // ---------------------------------------------------------------------------
+  // Product Expiry Notifications (30d / 14d / 7d & Expired) — All Shop Roles
+  // ---------------------------------------------------------------------------
+  const [expiryTodayYmd, setExpiryTodayYmd] = useState<string>(() => getTodayYmd());
+  const [expiringProductsFilter, setExpiringProductsFilter] = useState<
+    'all' | ExpiryAlertMilestone
+  >('all');
+  const [readExpiryAlertKeys, setReadExpiryAlertKeys] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [expiryToast, setExpiryToast] = useState<{
+    title: string;
+    body: string;
+    milestone: 'all' | ExpiryAlertMilestone;
+    isUrgent: boolean;
+  } | null>(null);
+
+  // Refresh today's calendar date every 30 minutes so overnight POS sessions catch midnight transitions
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const next = getTodayYmd();
+      setExpiryTodayYmd((prev) => (prev === next ? prev : next));
+    }, 30 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const activeShopExpiryAlerts = useMemo(
+    () => buildExpiryNotifications(activeShopProducts, expiryTodayYmd),
+    [activeShopProducts, expiryTodayYmd]
+  );
+
+  // Sync per-user read keys and trigger one-time toast + native OS notification per milestone
+  useEffect(() => {
+    if (!currentUser?.id || !activeShop?.id) {
+      setReadExpiryAlertKeys(new Set());
+      return;
+    }
+
+    const savedRead = pruneStaleAlertKeys(
+      loadSavedAlertKeys('read', currentUser.id, activeShop.id),
+      activeShopExpiryAlerts
+    );
+    setReadExpiryAlertKeys(savedRead);
+    saveAlertKeys('read', currentUser.id, activeShop.id, savedRead);
+
+    if (sessionStage !== 'workspace' || activeShopExpiryAlerts.length === 0) {
+      return;
+    }
+
+    const savedNotified = pruneStaleAlertKeys(
+      loadSavedAlertKeys('notified', currentUser.id, activeShop.id),
+      activeShopExpiryAlerts
+    );
+    const newlyTriggered = activeShopExpiryAlerts.filter(
+      (alert) => !savedNotified.has(alert.key)
+    );
+
+    if (newlyTriggered.length > 0) {
+      const nextNotified = new Set(savedNotified);
+      for (const item of newlyTriggered) {
+        nextNotified.add(item.key);
+      }
+      saveAlertKeys('notified', currentUser.id, activeShop.id, nextNotified);
+
+      const summary = summarizeExpiryAlerts(newlyTriggered, activeShop.name);
+      const primaryMilestone: 'all' | ExpiryAlertMilestone =
+        summary.counts.expired > 0
+          ? 'expired'
+          : summary.counts.in7Days > 0
+          ? 'in_7_days'
+          : summary.counts.in14Days > 0
+          ? 'in_8_14_days'
+          : 'in_30_days';
+
+      setExpiryToast({
+        title: summary.title,
+        body: summary.body,
+        milestone: primaryMilestone,
+        isUrgent: summary.counts.expired > 0 || summary.counts.in7Days > 0,
+      });
+
+      void triggerNativeExpiryNotification(summary.title, summary.body);
+    } else {
+      saveAlertKeys('notified', currentUser.id, activeShop.id, savedNotified);
+    }
+  }, [
+    currentUser?.id,
+    activeShop?.id,
+    activeShop?.name,
+    activeShopExpiryAlerts,
+    sessionStage,
+  ]);
+
+  // Auto-dismiss in-app toast after 12 seconds (alert stays unread in Bell dropdown)
+  useEffect(() => {
+    if (!expiryToast) return;
+    const timeout = window.setTimeout(() => setExpiryToast(null), 12000);
+    return () => window.clearTimeout(timeout);
+  }, [expiryToast]);
+
+  const handleMarkExpiryAlertRead = useCallback(
+    (key: string) => {
+      if (!currentUser?.id || !activeShop?.id) return;
+      setReadExpiryAlertKeys((prev) => {
+        const next = new Set(prev);
+        next.add(key);
+        saveAlertKeys('read', currentUser.id, activeShop.id, next);
+        return next;
+      });
+    },
+    [currentUser?.id, activeShop?.id]
+  );
+
+  const handleMarkAllExpiryAlertsRead = useCallback(() => {
+    if (!currentUser?.id || !activeShop?.id) return;
+    const next = new Set(activeShopExpiryAlerts.map((a) => a.key));
+    setReadExpiryAlertKeys(next);
+    saveAlertKeys('read', currentUser.id, activeShop.id, next);
+  }, [currentUser?.id, activeShop?.id, activeShopExpiryAlerts]);
+
+  const handleOpenExpiringProductsFromAlert = useCallback(
+    (filter: 'all' | ExpiryAlertMilestone = 'all') => {
+      if (!canUserAccessView(currentUser, 'expiring_products')) return;
+      setExpiringProductsFilter(filter);
+      setActiveView('expiring_products');
+    },
+    [currentUser]
+  );
 
   const activeShopAdjustments = useMemo(() => {
     if (!activeShop) return [];
@@ -6062,6 +6200,12 @@ useEffect(() => {
             onChangeConnectivityState={handleConnectivityStateChange}
             onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
             onTriggerSync={syncPendingSalesWithCloud}
+            expiryAlerts={activeShopExpiryAlerts}
+            readExpiryAlertKeys={readExpiryAlertKeys}
+            onMarkExpiryAlertRead={handleMarkExpiryAlertRead}
+            onMarkAllExpiryAlertsRead={handleMarkAllExpiryAlertsRead}
+            canAccessExpiringProducts={canUserAccessView(currentUser, 'expiring_products')}
+            onOpenExpiringProducts={handleOpenExpiringProductsFromAlert}
           />
           {currentUser.role === 'business_owner' &&
             activeBusinessSubscription &&
@@ -6165,6 +6309,7 @@ useEffect(() => {
                 onSaveProduct={handleSaveProduct}
                 onRecordStockAdjustment={handleRecordStockAdjustment}
                 onNavigateToInventory={() => setActiveView('inventory')}
+                initialFilter={expiringProductsFilter}
               />
             )}
 
@@ -6346,6 +6491,59 @@ useEffect(() => {
           </main>
         </div>
       </div>
+      {expiryToast && (
+        <div
+          role="alert"
+          className={`fixed bottom-4 right-4 z-50 max-w-sm w-[calc(100vw-2rem)] rounded-xl border shadow-xl p-3.5 flex items-start gap-3 transition-all ${
+            expiryToast.isUrgent
+              ? 'bg-rose-50 border-rose-300 text-rose-950'
+              : 'bg-amber-50 border-amber-300 text-amber-950'
+          }`}
+        >
+          <div
+            className={`p-2 rounded-lg shrink-0 ${
+              expiryToast.isUrgent
+                ? 'bg-rose-100 text-rose-700'
+                : 'bg-amber-100 text-amber-700'
+            }`}
+          >
+            <BellRing className="w-4 h-4" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-bold leading-snug">{expiryToast.title}</p>
+            <p className="text-[11px] mt-0.5 leading-relaxed opacity-90">
+              {expiryToast.body}
+            </p>
+            {canUserAccessView(currentUser, 'expiring_products') ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const target = expiryToast.milestone;
+                  setExpiryToast(null);
+                  handleOpenExpiringProductsFromAlert(target);
+                }}
+                className={`mt-2 text-[11px] font-bold underline underline-offset-2 ${
+                  expiryToast.isUrgent ? 'text-rose-800' : 'text-amber-900'
+                }`}
+              >
+                View in Expiring Products →
+              </button>
+            ) : (
+              <p className="mt-1.5 text-[10px] font-semibold opacity-80">
+                Open the Bell icon above to view details &amp; inform your Manager/Owner.
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            aria-label="Dismiss expiry notification"
+            onClick={() => setExpiryToast(null)}
+            className="p-1 rounded-md hover:bg-black/5 shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
       <AppUpdateNotificationModal />
       <PwaInstallBanner />
     </div>

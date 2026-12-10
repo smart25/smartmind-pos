@@ -14,6 +14,11 @@ import {
   User,
 } from '../../types/pos';
 import { ConnectivityStatusControl } from './ConnectivityStatusControl';
+import { ExpiryNotificationBell } from './ExpiryNotificationBell';
+import type {
+  ExpiryAlertMilestone,
+  ExpiryNotificationItem,
+} from '../../utils/expiryNotifications';
 import {
   getVisibleUsersForActor,
   hasPermission,
@@ -34,6 +39,12 @@ interface TopBarProps {
   onOpenMobileSidebar: () => void;
   onTriggerSync?: () => void;
   isSwitchingShop?: boolean;
+  expiryAlerts?: ExpiryNotificationItem[];
+  readExpiryAlertKeys?: Set<string>;
+  onMarkExpiryAlertRead?: (key: string) => void;
+  onMarkAllExpiryAlertsRead?: () => void;
+  canAccessExpiringProducts?: boolean;
+  onOpenExpiringProducts?: (filter?: ExpiryAlertMilestone | 'all') => void;
 }
 
 const VIEW_TITLES: Record<AppView, { title: string; subtitle: string }> = {
@@ -126,6 +137,12 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenMobileSidebar,
   onTriggerSync,
   isSwitchingShop = false,
+  expiryAlerts = [],
+  readExpiryAlertKeys = new Set<string>(),
+  onMarkExpiryAlertRead,
+  onMarkAllExpiryAlertsRead,
+  canAccessExpiringProducts = false,
+  onOpenExpiringProducts,
 }) => {
   const viewMeta = VIEW_TITLES[activeView] ?? {
     title: 'Products & Inventory',
@@ -217,6 +234,17 @@ export const TopBar: React.FC<TopBarProps> = ({
           snapshot={connectivity}
           onChangeState={onChangeConnectivityState}
           onTriggerSync={onTriggerSync}
+          shopName={activeShop.name}
+        />
+
+        {/* Product Expiry Notification Bell (30d / 14d / 7d / Expired) */}
+        <ExpiryNotificationBell
+          alerts={expiryAlerts}
+          readKeys={readExpiryAlertKeys}
+          onMarkRead={(key) => onMarkExpiryAlertRead?.(key)}
+          onMarkAllRead={() => onMarkAllExpiryAlertsRead?.()}
+          canAccessExpiringProducts={canAccessExpiringProducts}
+          onOpenExpiringProducts={(filter) => onOpenExpiringProducts?.(filter)}
           shopName={activeShop.name}
         />
 

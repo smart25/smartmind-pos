@@ -36,6 +36,13 @@ contextBridge.exposeInMainWorld('smartmindDesktopApi', {
   openTouchKeyboard: (): Promise<{ opened: boolean; reason?: string }> =>
     ipcRenderer.invoke('smartmind:open-touch-keyboard'),
 
+  // Native OS desktop notification (Windows / macOS)
+  showSystemNotification: (payload: {
+    title: string;
+    body: string;
+  }): Promise<{ shown: boolean; reason?: string }> =>
+    ipcRenderer.invoke('smartmind:show-system-notification', payload),
+
   onUpdateChecking: (callback: () => void) => {
     const handler = () => callback();
     ipcRenderer.on('smartmind:update-checking', handler);

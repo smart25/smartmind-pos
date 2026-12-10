@@ -73,6 +73,12 @@ export interface SmartmindDesktopApi {
   /** Launch native Windows Touch Keyboard (TabTip.exe) on touch-screen POS terminals. */
   openTouchKeyboard?: () => Promise<{ opened: boolean; reason?: string }>;
 
+  /** Show a native OS desktop notification (Windows / macOS) for expiry & operational alerts. */
+  showSystemNotification?: (payload: {
+    title: string;
+    body: string;
+  }) => Promise<{ shown: boolean; reason?: string }>;
+
   sqlite?: ElectronSqliteBridge;
 }
 

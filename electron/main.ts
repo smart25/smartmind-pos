@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, session, shell, Menu } from 'electron';
+import { app, BrowserWindow, ipcMain, session, shell, Menu, Notification } from 'electron';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as path from 'node:path';
@@ -614,6 +614,41 @@ function registerIpcHandlers(): void {
     if (isDev || !autoUpdater) return;
     autoUpdater.quitAndInstall(false, true);
   });
+
+  // Native OS notification banner (Windows / macOS) for product expiry & shop alerts
+  ipcMain.handle(
+    'smartmind:show-system-notification',
+    (event, payload: { title?: string; body?: string }) => {
+      if (
+        !mainWindow ||
+        event.sender !== mainWindow.webContents ||
+        event.senderFrame !== event.sender.mainFrame
+      ) {
+        return { shown: false, reason: 'Unauthorized notification request.' };
+      }
+      if (!Notification.isSupported()) {
+        return { shown: false, reason: 'System notifications not supported.' };
+      }
+      const title = String(payload?.title || 'SmartMind POS Alert').slice(0, 140);
+      const body = String(payload?.body || '').slice(0, 400);
+      try {
+        const notification = new Notification({ title, body });
+        notification.on('click', () => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            if (mainWindow.isMinimized()) mainWindow.restore();
+            mainWindow.focus();
+          }
+        });
+        notification.show();
+        return { shown: true };
+      } catch (err: any) {
+        return {
+          shown: false,
+          reason: err?.message || 'Failed to display notification.',
+        };
+      }
+    }
+  );
 
   // Touch-Screen POS: Launch native Windows Touch Keyboard (TabTip.exe) on touch taps
   ipcMain.handle('smartmind:open-touch-keyboard', async () => {

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   CalendarClock,
   Search,
@@ -53,6 +53,7 @@ interface ExpiringProductsPageProps {
     reason: string
   ) => void;
   onNavigateToInventory?: () => void;
+  initialFilter?: ExpiryFilterCategory;
 }
 
 /**
@@ -177,13 +178,19 @@ export const ExpiringProductsPage: React.FC<ExpiringProductsPageProps> = ({
   onSaveProduct,
   onRecordStockAdjustment,
   onNavigateToInventory,
+  initialFilter = 'all',
 }) => {
   const symbol = business.currencySymbol || '₦';
   const todayYmd = useMemo(() => getTodayYmd(), []);
 
   // Filter States
   const [activeCategoryFilter, setActiveCategoryFilter] =
-    useState<ExpiryFilterCategory>('all');
+    useState<ExpiryFilterCategory>(initialFilter);
+
+  useEffect(() => {
+    setActiveCategoryFilter(initialFilter);
+    setCurrentPage(1);
+  }, [initialFilter]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategoryId, setSelectedCategoryId] = useState('all');
   const [currentPage, setCurrentPage] = useState(1);
