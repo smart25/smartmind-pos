@@ -606,6 +606,7 @@ export type AppView =
   | 'sales'
   | 'sales_summary'
   | 'debt_book'
+  | 'end_of_day'
   | 'reports'
   | 'suppliers'
   | 'shops'

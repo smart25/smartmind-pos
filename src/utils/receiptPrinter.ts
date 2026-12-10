@@ -1,4 +1,5 @@
 import { Business, Shop, SaleTransaction, User } from '../types/pos';
+import type { EndOfDayReportData } from './endOfDayReport';
 import {
   formatCurrency,
   getShopPrinterSettings,
@@ -1126,6 +1127,256 @@ export async function printKitchenOrderTicket(options: {
   return {
     success: false,
     printerName: targetPrinterName || 'None',
+    failureReason: 'No printer interface available.',
+  };
+}
+
+/**
+ * Generates a crisp Thermal (58mm/80mm) or A4 End of Day (Z-Report) HTML slip
+ * for Managers, Accounts, and Business Owners to reconcile against physical cash & POS slips.
+ */
+export function generateEndOfDayZReportHtml(options: {
+  report: EndOfDayReportData;
+  shop: Shop;
+  business: Business;
+  generatedByName: string;
+  paperWidth?: '80mm' | '58mm' | 'A4';
+}): string {
+  const { report, shop, business, generatedByName, paperWidth = '80mm' } = options;
+  const symbol = business.currencySymbol || '₦';
+  const isA4 = paperWidth === 'A4';
+  const widthCss = isA4 ? '190mm' : paperWidth === '58mm' ? '48mm' : '72mm';
+  const fontSizeCss = isA4 ? '12px' : paperWidth === '58mm' ? '10px' : '11px';
+  const printedAt = new Date().toLocaleString('en-NG', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
+
+  const staffBreakdownHtml =
+    report.staffFilterUserId === 'all' && report.staffRows.length > 0
+      ? `
+        <div class="divider"></div>
+        <div class="section-title">STAFF BREAKDOWN</div>
+        ${report.staffRows
+          .map(
+            (row) => `
+          <div class="staff-block">
+            <div class="row bold"><span>${escapeHtml(row.staffName)}</span><span>${escapeHtml(formatCurrency(row.netSales, symbol))}</span></div>
+            <div class="sub-row"><span>Rcpts: ${row.receiptCount} | Cash: ${escapeHtml(formatCurrency(row.expectedCash, symbol))}</span></div>
+            <div class="sub-row"><span>POS: ${escapeHtml(formatCurrency(row.posCardSales + row.debtPosDeposits, symbol))} | Trf: ${escapeHtml(formatCurrency(row.bankTransferSales + row.debtTransferDeposits, symbol))}</span></div>
+            ${
+              row.transfersOutUnits > 0 || row.transfersInUnits > 0
+                ? `<div class="sub-row"><span>Stock Out: -${row.transfersOutUnits} | In: +${row.transfersInUnits}</span></div>`
+                : ''
+            }
+          </div>
+        `
+          )
+          .join('')}
+      `
+      : '';
+
+  return `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>End of Day Z-Report — ${escapeHtml(shop.name)} (${escapeHtml(report.dateYmd)})</title>
+  <style>
+    @page { margin: ${isA4 ? '14mm' : '2mm'}; }
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Courier New', Courier, monospace;
+      width: ${widthCss};
+      margin: 0 auto;
+      padding: ${isA4 ? '8px 0' : '4px 0'};
+      color: #000;
+      font-size: ${fontSizeCss};
+      line-height: 1.35;
+    }
+    .center { text-align: center; }
+    .bold { font-weight: 700; }
+    .title { font-size: ${isA4 ? '18px' : '14px'}; font-weight: 900; letter-spacing: 0.5px; }
+    .banner {
+      border-top: 2px solid #000;
+      border-bottom: 2px solid #000;
+      padding: 4px 0;
+      margin: 6px 0;
+      font-weight: 900;
+      font-size: ${isA4 ? '14px' : '12px'};
+      text-align: center;
+    }
+    .divider { border-top: 1px dashed #000; margin: 7px 0; }
+    .section-title { font-weight: 900; margin-bottom: 4px; text-transform: uppercase; }
+    .row { display: flex; justify-content: space-between; gap: 6px; margin: 2px 0; }
+    .sub-row { font-size: ${isA4 ? '11px' : '9.5px'}; color: #222; margin: 1px 0; }
+    .staff-block { padding: 3px 0; border-bottom: 1px dotted #888; }
+    .total-box {
+      border: 1.5px solid #000;
+      padding: 6px;
+      margin: 6px 0;
+    }
+    .sig-row { margin-top: 18px; border-top: 1px solid #000; padding-top: 3px; font-size: 10px; }
+  </style>
+</head>
+<body>
+  <div class="center">
+    <div class="title">${escapeHtml(business.name)}</div>
+    <div class="bold">${escapeHtml(shop.name)} (${escapeHtml(shop.code)})</div>
+    ${shop.address ? `<div>${escapeHtml(shop.address)}</div>` : ''}
+  </div>
+
+  <div class="banner">*** END OF DAY (Z-REPORT) ***</div>
+
+  <div class="row"><span>Business Date:</span><span class="bold">${escapeHtml(report.dateYmd)}</span></div>
+  <div class="row"><span>Scope / Staff:</span><span class="bold">${escapeHtml(report.staffFilterLabel)}</span></div>
+  <div class="row"><span>Printed By:</span><span>${escapeHtml(generatedByName)}</span></div>
+  <div class="row"><span>Printed At:</span><span>${escapeHtml(printedAt)}</span></div>
+
+  <div class="divider"></div>
+  <div class="section-title">SALES SUMMARY</div>
+  <div class="row"><span>Completed Receipts:</span><span class="bold">${report.totalReceipts}</span></div>
+  <div class="row"><span>Total Units Sold:</span><span>${report.totalUnitsSold}</span></div>
+  <div class="row"><span>Gross Sales:</span><span>${escapeHtml(formatCurrency(report.grossSales, symbol))}</span></div>
+  ${report.totalDiscounts > 0 ? `<div class="row"><span>Discounts:</span><span>-${escapeHtml(formatCurrency(report.totalDiscounts, symbol))}</span></div>` : ''}
+  ${report.totalTax > 0 ? `<div class="row"><span>VAT / Tax:</span><span>${escapeHtml(formatCurrency(report.totalTax, symbol))}</span></div>` : ''}
+  ${report.totalVipSurcharge > 0 ? `<div class="row"><span>VIP Surcharge:</span><span>${escapeHtml(formatCurrency(report.totalVipSurcharge, symbol))}</span></div>` : ''}
+  ${report.totalRefunds > 0 ? `<div class="row"><span>Returns (${report.returnedReceiptsCount}):</span><span>-${escapeHtml(formatCurrency(report.totalRefunds, symbol))}</span></div>` : ''}
+  <div class="row bold"><span>NET SALES:</span><span>${escapeHtml(formatCurrency(report.netSales, symbol))}</span></div>
+
+  <div class="divider"></div>
+  <div class="section-title">PAYMENT &amp; TENDER TOTALS</div>
+  <div class="row"><span>Cash Sales:</span><span>${escapeHtml(formatCurrency(report.cashSales, symbol))}</span></div>
+  <div class="row"><span>POS / Card Sales:</span><span>${escapeHtml(formatCurrency(report.posCardSales, symbol))}</span></div>
+  <div class="row"><span>Bank Transfer Sales:</span><span>${escapeHtml(formatCurrency(report.bankTransferSales, symbol))}</span></div>
+  <div class="row"><span>Credit Sales (Debt):</span><span>${escapeHtml(formatCurrency(report.creditSales, symbol))}</span></div>
+  ${
+    report.debtDepositsTotal > 0
+      ? `
+    <div class="divider"></div>
+    <div class="section-title">DEBT BOOK DEPOSITS COLLECTED</div>
+    ${report.debtCashDeposits > 0 ? `<div class="row"><span>Cash Deposits:</span><span>${escapeHtml(formatCurrency(report.debtCashDeposits, symbol))}</span></div>` : ''}
+    ${report.debtPosDeposits > 0 ? `<div class="row"><span>POS / Card Deposits:</span><span>${escapeHtml(formatCurrency(report.debtPosDeposits, symbol))}</span></div>` : ''}
+    ${report.debtTransferDeposits > 0 ? `<div class="row"><span>Transfer Deposits:</span><span>${escapeHtml(formatCurrency(report.debtTransferDeposits, symbol))}</span></div>` : ''}
+    <div class="row bold"><span>Total Debt Deposits:</span><span>${escapeHtml(formatCurrency(report.debtDepositsTotal, symbol))}</span></div>
+  `
+      : ''
+  }
+
+  <div class="total-box">
+    <div class="section-title center">EXPECTED TO RECONCILE</div>
+    <div class="row bold"><span>EXPECTED CASH:</span><span>${escapeHtml(formatCurrency(report.totalExpectedCash, symbol))}</span></div>
+    <div class="row bold"><span>EXPECTED POS/CARD:</span><span>${escapeHtml(formatCurrency(report.totalExpectedPosCard, symbol))}</span></div>
+    <div class="row bold"><span>EXPECTED TRANSFER:</span><span>${escapeHtml(formatCurrency(report.totalExpectedBankTransfer, symbol))}</span></div>
+    <div class="divider"></div>
+    <div class="row bold"><span>TOTAL COLLECTED:</span><span>${escapeHtml(formatCurrency(report.totalExpectedCollected, symbol))}</span></div>
+  </div>
+
+  <div class="section-title">STOCK TRANSFERS (NON-SALES)</div>
+  <div class="row"><span>Transferred Out:</span><span class="bold">-${report.transferReconciliation.outgoingUnits} units (${report.transferReconciliation.outgoingCount})</span></div>
+  <div class="row"><span>Transferred In:</span><span class="bold">+${report.transferReconciliation.incomingUnits} units (${report.transferReconciliation.incomingCount})</span></div>
+
+  ${staffBreakdownHtml}
+
+  <div class="sig-row">Manager / Accounts Signature &amp; Date</div>
+  <div class="center sub-row" style="margin-top:8px;">Powered by SmartMind POS</div>
+</body>
+</html>`;
+}
+
+/**
+ * Prints the End of Day (Z-Report) to the shop's configured printer (Thermal or A4)
+ * via Electron silent printing or hidden-iframe fallback in web browsers.
+ */
+export async function printEndOfDayZReport(options: {
+  report: EndOfDayReportData;
+  shop: Shop;
+  business: Business;
+  generatedByName: string;
+}): Promise<PrintSaleReceiptResult> {
+  const { shop } = options;
+  const resolved = resolveEffectivePrinter(shop);
+  const paperWidth: '80mm' | '58mm' | 'A4' =
+    resolved.format === 'A4'
+      ? 'A4'
+      : resolved.format === 'thermal-58mm'
+      ? '58mm'
+      : '80mm';
+
+  const html = generateEndOfDayZReportHtml({
+    ...options,
+    paperWidth,
+  });
+
+  const desktopApi =
+    typeof window !== 'undefined' ? window.smartmindDesktopApi : undefined;
+
+  if (desktopApi?.printDocument) {
+    try {
+      const result = await desktopApi.printDocument({
+        printerName: resolved.isAssigned ? resolved.printerName : '',
+        format: resolved.format,
+        html,
+        copies: 1,
+      });
+      return {
+        success: result.success,
+        printerName: resolved.isAssigned ? resolved.printerName : 'Default Printer',
+        failureReason: result.failureReason,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        printerName: resolved.printerName || 'Default Printer',
+        failureReason:
+          error instanceof Error ? error.message : 'End of Day print failed.',
+      };
+    }
+  }
+
+  if (typeof document !== 'undefined') {
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    iframe.style.visibility = 'hidden';
+    document.body.appendChild(iframe);
+
+    const iframeDoc = iframe.contentDocument || iframe.contentWindow?.document;
+    if (iframeDoc && iframe.contentWindow) {
+      iframeDoc.open();
+      iframeDoc.write(html);
+      iframeDoc.close();
+      const cleanup = () => {
+        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+      };
+      setTimeout(() => {
+        try {
+          const win = iframe.contentWindow;
+          if (!win) {
+            cleanup();
+            return;
+          }
+          win.onafterprint = cleanup;
+          win.focus();
+          win.print();
+          setTimeout(cleanup, 60_000);
+        } catch {
+          cleanup();
+        }
+      }, 150);
+      return {
+        success: true,
+        printerName: 'System Print Dialog',
+      };
+    }
+  }
+
+  return {
+    success: false,
+    printerName: 'None',
     failureReason: 'No printer interface available.',
   };
 }

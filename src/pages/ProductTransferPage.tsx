@@ -37,6 +37,7 @@ interface ProductTransferPageProps {
   allShops: Shop[];
   products: Product[];
   transfers: ProductTransfer[];
+  businessUsers?: User[];
   categories?: ProductCategory[];
   dataMode?: 'live' | 'demo' | 'offline_live';
   onInitiateTransfer: (
@@ -58,6 +59,7 @@ export const ProductTransferPage: React.FC<ProductTransferPageProps> = ({
   allShops,
   products,
   transfers,
+  businessUsers = [],
   dataMode = 'live',
   onInitiateTransfer,
   onConfirmTransfer,
@@ -87,6 +89,7 @@ export const ProductTransferPage: React.FC<ProductTransferPageProps> = ({
   // Completed Transfer Filter & Modal State
   const [completedSearch, setCompletedSearch] = useState<string>('');
   const [completedDirectionFilter, setCompletedDirectionFilter] = useState<'all' | 'incoming' | 'outgoing'>('all');
+  const [selectedUserFilter, setSelectedUserFilter] = useState<string>('all');
   const [viewingSlipTransfer, setViewingSlipTransfer] = useState<ProductTransfer | null>(null);
 
   // Filter available destination shops: must be same business, but not the active shop
@@ -117,18 +120,68 @@ export const ProductTransferPage: React.FC<ProductTransferPageProps> = ({
       .slice(0, 10);
   }, [currentShopProducts, productSearch]);
 
+  // Distinct users involved in transfers (plus business staff) for the Filter by User dropdown
+  const transferUserOptions = useMemo(() => {
+    const userMap = new Map<string, string>();
+
+    for (const u of businessUsers) {
+      if (u.businessId === activeShop.businessId && u.id && u.fullName) {
+        userMap.set(u.id, u.fullName);
+      }
+    }
+
+    for (const t of transfers) {
+      if (
+        t.businessId !== activeShop.businessId ||
+        (t.sourceShopId !== activeShop.id && t.destinationShopId !== activeShop.id)
+      ) {
+        continue;
+      }
+      if (t.initiatedByUserId && t.initiatedByUserName) {
+        userMap.set(t.initiatedByUserId, t.initiatedByUserName);
+      }
+      if (t.confirmedByUserId && t.confirmedByUserName) {
+        userMap.set(t.confirmedByUserId, t.confirmedByUserName);
+      }
+      if (t.rejectedByUserId && t.rejectedByUserName) {
+        userMap.set(t.rejectedByUserId, t.rejectedByUserName);
+      }
+    }
+
+    return Array.from(userMap.entries())
+      .map(([id, name]) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [businessUsers, transfers, activeShop]);
+
+  const matchesSelectedUser = (t: ProductTransfer, userId: string): boolean => {
+    if (userId === 'all') return true;
+    return (
+      t.initiatedByUserId === userId ||
+      t.confirmedByUserId === userId ||
+      t.rejectedByUserId === userId
+    );
+  };
+
   // Pending transfers involving active shop
   const pendingIncomingTransfers = useMemo(() => {
     return transfers.filter(
-      (t) => t.businessId === activeShop.businessId && t.destinationShopId === activeShop.id && t.status === 'pending'
+      (t) =>
+        t.businessId === activeShop.businessId &&
+        t.destinationShopId === activeShop.id &&
+        t.status === 'pending' &&
+        matchesSelectedUser(t, selectedUserFilter)
     );
-  }, [transfers, activeShop]);
+  }, [transfers, activeShop, selectedUserFilter]);
 
   const pendingOutgoingTransfers = useMemo(() => {
     return transfers.filter(
-      (t) => t.businessId === activeShop.businessId && t.sourceShopId === activeShop.id && t.status === 'pending'
+      (t) =>
+        t.businessId === activeShop.businessId &&
+        t.sourceShopId === activeShop.id &&
+        t.status === 'pending' &&
+        matchesSelectedUser(t, selectedUserFilter)
     );
-  }, [transfers, activeShop]);
+  }, [transfers, activeShop, selectedUserFilter]);
 
   // Completed transfers involving active shop
   const completedTransfers = useMemo(() => {
@@ -147,20 +200,27 @@ export const ProductTransferPage: React.FC<ProductTransferPageProps> = ({
       if (completedDirectionFilter === 'incoming' && t.destinationShopId !== activeShop.id) return false;
       if (completedDirectionFilter === 'outgoing' && t.sourceShopId !== activeShop.id) return false;
 
+      // User filter (matches initiator, confirmer, or rejecter across incoming & outgoing)
+      if (!matchesSelectedUser(t, selectedUserFilter)) return false;
+
       // Search
       if (completedSearch.trim()) {
         const q = completedSearch.toLowerCase().trim();
         const matchesRef = t.transferNumber.toLowerCase().includes(q);
         const matchesSource = t.sourceShopName.toLowerCase().includes(q);
         const matchesDest = t.destinationShopName.toLowerCase().includes(q);
+        const matchesUser =
+          (t.initiatedByUserName && t.initiatedByUserName.toLowerCase().includes(q)) ||
+          (t.confirmedByUserName && t.confirmedByUserName.toLowerCase().includes(q)) ||
+          (t.rejectedByUserName && t.rejectedByUserName.toLowerCase().includes(q));
         const matchesItem = t.items.some(
           (i) => i.productName.toLowerCase().includes(q) || i.sku.toLowerCase().includes(q)
         );
-        return matchesRef || matchesSource || matchesDest || matchesItem;
+        return matchesRef || matchesSource || matchesDest || matchesUser || matchesItem;
       }
       return true;
     });
-  }, [completedTransfers, completedDirectionFilter, completedSearch, activeShop]);
+  }, [completedTransfers, completedDirectionFilter, completedSearch, selectedUserFilter, activeShop]);
 
   // Handlers for New Transfer Cart
   const handleAddToCart = (product: Product) => {
@@ -799,41 +859,60 @@ export const ProductTransferPage: React.FC<ProductTransferPageProps> = ({
       {/* ========================================================================= */}
       {activeTab === 'pending' && (
         <div className="space-y-5">
-          {/* Sub-Tabs: Incoming vs Outgoing */}
-          <div className="flex items-center gap-3 border-b border-slate-800 pb-3">
-            <button
-              type="button"
-              onClick={() => setPendingSubFilter('incoming')}
-              className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                pendingSubFilter === 'incoming'
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
-              }`}
-            >
-              <span>Incoming to {activeShop.name}</span>
-              {pendingIncomingTransfers.length > 0 && (
-                <span className="px-1.5 py-0.2 bg-amber-500 text-slate-950 font-bold text-[10px] rounded-full">
-                  {pendingIncomingTransfers.length}
-                </span>
-              )}
-            </button>
+          {/* Sub-Tabs: Incoming vs Outgoing + Filter by User */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setPendingSubFilter('incoming')}
+                className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  pendingSubFilter === 'incoming'
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
+                }`}
+              >
+                <span>Incoming to {activeShop.name}</span>
+                {pendingIncomingTransfers.length > 0 && (
+                  <span className="px-1.5 py-0.2 bg-amber-500 text-slate-950 font-bold text-[10px] rounded-full">
+                    {pendingIncomingTransfers.length}
+                  </span>
+                )}
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setPendingSubFilter('outgoing')}
-              className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                pendingSubFilter === 'outgoing'
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
-              }`}
-            >
-              <span>Outgoing from {activeShop.name}</span>
-              {pendingOutgoingTransfers.length > 0 && (
-                <span className="px-1.5 py-0.2 bg-slate-800 text-slate-300 font-bold text-[10px] rounded-full border border-slate-700">
-                  {pendingOutgoingTransfers.length}
-                </span>
-              )}
-            </button>
+              <button
+                type="button"
+                onClick={() => setPendingSubFilter('outgoing')}
+                className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  pendingSubFilter === 'outgoing'
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
+                }`}
+              >
+                <span>Outgoing from {activeShop.name}</span>
+                {pendingOutgoingTransfers.length > 0 && (
+                  <span className="px-1.5 py-0.2 bg-slate-800 text-slate-300 font-bold text-[10px] rounded-full border border-slate-700">
+                    {pendingOutgoingTransfers.length}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <UserCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <select
+                aria-label="Filter pending transfers by user"
+                value={selectedUserFilter}
+                onChange={(e) => setSelectedUserFilter(e.target.value)}
+                className="px-3 py-1.5 bg-slate-950 border border-slate-800 rounded-lg text-xs text-white focus:outline-none focus:border-emerald-500 cursor-pointer"
+              >
+                <option value="all">All Users</option>
+                {transferUserOptions.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           {/* INCOMING PENDING TRANSFERS */}
@@ -1040,9 +1119,26 @@ export const ProductTransferPage: React.FC<ProductTransferPageProps> = ({
                   type="text"
                   value={completedSearch}
                   onChange={(e) => setCompletedSearch(e.target.value)}
-                  placeholder="Search transfer #, product, or shop..."
+                  placeholder="Search transfer #, product, shop, or user..."
                   className="pl-9 pr-3 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                 />
+              </div>
+
+              <div className="flex items-center gap-1.5 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1">
+                <UserCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <select
+                  aria-label="Filter completed transfers by user"
+                  value={selectedUserFilter}
+                  onChange={(e) => setSelectedUserFilter(e.target.value)}
+                  className="bg-slate-900 text-xs text-white focus:outline-none cursor-pointer pr-1"
+                >
+                  <option value="all">All Users</option>
+                  {transferUserOptions.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.name}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="flex items-center bg-slate-900 p-0.5 rounded-lg border border-slate-800 text-xs">

@@ -67,7 +67,9 @@ interface InvoiceFormDraft {
   lineItems: InvoiceLineItem[];
   issueDate: string;
   dueDays: number;
+  discountType?: 'percent' | 'fixed';
   discountPercent: number;
+  discountFixedAmount?: number;
   taxRatePercent: number;
   paymentTerms: string;
   notes: string;
@@ -146,8 +148,14 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
     () => savedDraft?.issueDate ?? new Date().toISOString().split('T')[0]
   );
   const [dueDays, setDueDays] = useState<number>(() => savedDraft?.dueDays ?? 7);
+  const [discountType, setDiscountType] = useState<'percent' | 'fixed'>(
+    () => savedDraft?.discountType ?? 'percent'
+  );
   const [discountPercent, setDiscountPercent] = useState<number>(
     () => savedDraft?.discountPercent ?? 0
+  );
+  const [discountFixedAmount, setDiscountFixedAmount] = useState<number>(
+    () => savedDraft?.discountFixedAmount ?? 0
   );
   const [taxRatePercent, setTaxRatePercent] = useState<number>(
     () =>
@@ -182,7 +190,9 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
         lineItems,
         issueDate,
         dueDays,
+        discountType,
         discountPercent,
+        discountFixedAmount,
         taxRatePercent,
         paymentTerms,
         notes,
@@ -206,7 +216,9 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
     lineItems,
     issueDate,
     dueDays,
+    discountType,
     discountPercent,
+    discountFixedAmount,
     taxRatePercent,
     paymentTerms,
     notes,
@@ -292,15 +304,21 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
   // Line item financial calculations
   const invoiceCalculations = useMemo(() => {
     const subtotal = lineItems.reduce((sum, item) => sum + item.lineTotal, 0);
-    const discountAmount =
-      Math.round(((subtotal * discountPercent) / 100) * 100) / 100;
+    const rawDiscount =
+      discountType === 'fixed'
+        ? Math.max(0, discountFixedAmount)
+        : (subtotal * Math.min(100, Math.max(0, discountPercent))) / 100;
+    const discountAmount = Math.min(
+      subtotal,
+      Math.round(rawDiscount * 100) / 100
+    );
     const taxableAmount = Math.max(0, subtotal - discountAmount);
     const taxAmount =
       Math.round(((taxableAmount * taxRatePercent) / 100) * 100) / 100;
     const totalAmount = Math.round((taxableAmount + taxAmount) * 100) / 100;
 
     return { subtotal, discountAmount, taxAmount, totalAmount };
-  }, [lineItems, discountPercent, taxRatePercent]);
+  }, [lineItems, discountType, discountPercent, discountFixedAmount, taxRatePercent]);
 
   // Handle customer dropdown selection
   const handleSelectCustomer = (customerId: string) => {
@@ -499,6 +517,7 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
     setCustCompany('');
     setCustAddress('');
     setDiscountPercent(0);
+    setDiscountFixedAmount(0);
 
     setFormNotice(
       `Invoice ${createdInvoice.invoiceNumber} successfully created for ${createdInvoice.customerName} (${formatCurrency(createdInvoice.totalAmount, symbol)}).`
@@ -1366,22 +1385,67 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
                     </select>
                   </div>
 
-                  {/* Discount % & Tax % */}
+                  {/* Discount (% or Fixed Currency) & Tax % */}
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block font-semibold text-slate-700 mb-1">
-                        Discount %
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        max="100"
-                        value={discountPercent}
-                        onChange={(e) =>
-                          setDiscountPercent(parseFloat(e.target.value) || 0)
-                        }
-                        className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono text-right"
-                      />
+                      <div className="flex items-center justify-between gap-1 mb-1">
+                        <label className="block font-semibold text-slate-700">
+                          Discount ({discountType === 'percent' ? '%' : symbol})
+                        </label>
+                        <div className="inline-flex rounded-md border border-slate-300 bg-slate-100 p-0.5 text-[11px] font-bold">
+                          <button
+                            type="button"
+                            onClick={() => setDiscountType('percent')}
+                            className={`px-1.5 py-0.5 rounded transition-colors ${
+                              discountType === 'percent'
+                                ? 'bg-slate-900 text-white shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            %
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDiscountType('fixed')}
+                            className={`px-1.5 py-0.5 rounded transition-colors ${
+                              discountType === 'fixed'
+                                ? 'bg-slate-900 text-white shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            {symbol}
+                          </button>
+                        </div>
+                      </div>
+                      {discountType === 'percent' ? (
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="any"
+                          value={discountPercent}
+                          onChange={(e) =>
+                            setDiscountPercent(
+                              Math.min(100, Math.max(0, parseFloat(e.target.value) || 0))
+                            )
+                          }
+                          className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono text-right"
+                        />
+                      ) : (
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          placeholder={`0 (${symbol})`}
+                          value={discountFixedAmount}
+                          onChange={(e) =>
+                            setDiscountFixedAmount(
+                              Math.max(0, parseFloat(e.target.value) || 0)
+                            )
+                          }
+                          className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono text-right"
+                        />
+                      )}
                     </div>
 
                     <div>
@@ -1421,9 +1485,13 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
                       <span>{formatCurrency(invoiceCalculations.subtotal, symbol)}</span>
                     </div>
 
-                    {discountPercent > 0 && (
+                    {invoiceCalculations.discountAmount > 0 && (
                       <div className="flex justify-between text-emerald-700">
-                        <span>Discount ({discountPercent}%):</span>
+                        <span>
+                          {discountType === 'percent'
+                            ? `Discount (${discountPercent}%):`
+                            : 'Discount:'}
+                        </span>
                         <span>−{formatCurrency(invoiceCalculations.discountAmount, symbol)}</span>
                       </div>
                     )}

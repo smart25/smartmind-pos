@@ -231,6 +231,7 @@ export function canUserAccessView(user: User, view: AppView): boolean {
     case 'invoices':
       return hasPermission(user, 'manage_invoices');
 
+    case 'end_of_day':
     case 'reports':
       return (
         hasPermission(user, 'view_shop_reports') ||

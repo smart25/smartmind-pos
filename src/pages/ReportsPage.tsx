@@ -21,10 +21,13 @@ import {
 import {
   Business,
   Product,
+  ProductTransfer,
   SaleTransaction,
   Shop,
   User,
 } from '../types/pos';
+import { reconcileShopTransfersForPeriod } from '../utils/transferReconciliation';
+import { TransferReconciliationCard } from '../components/reports/TransferReconciliationCard';
 import {
   extractSaleDateYmd,
   filterAndSortSalesHistory,
@@ -49,6 +52,7 @@ interface ReportsPageProps {
   businessUsers?: User[];
   allProducts: Product[];
   allSales: SaleTransaction[];
+  transfers?: ProductTransfer[];
   onSwitchActiveShop: (shopId: string) => void;
 }
 
@@ -71,6 +75,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   businessUsers = [],
   allProducts,
   allSales,
+  transfers = [],
   onSwitchActiveShop,
 }) => {
   const draftStorageKey = `smartmind_reports_draft_${business.id}`;
@@ -93,6 +98,19 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   const [datePreset, setDatePreset] = useState<SalesDateRangePreset>('all');
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
+
+  const transferReconciliation = useMemo(
+    () =>
+      reconcileShopTransfersForPeriod({
+        transfers,
+        shopId: activeShop.id,
+        businessId: business.id,
+        startDate,
+        endDate,
+        userId: selectedUserId,
+      }),
+    [transfers, activeShop.id, business.id, startDate, endDate, selectedUserId]
+  );
 
   // Table view toggle, PDF & CSV download state
   const [salesTableView, setSalesTableView] = useState<'product_summary' | 'itemized' | 'receipts'>('product_summary');
@@ -1304,6 +1322,17 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
               </div>
             )}
           </section>
+
+          <TransferReconciliationCard
+            summary={transferReconciliation}
+            currencySymbol={symbol}
+            shopName={activeShop.name}
+            filterContextLabel={
+              selectedUserId !== 'all'
+                ? `${activeRangeSummary} · Filtered by selected user`
+                : activeRangeSummary
+            }
+          />
         </div>
       )}
 
@@ -1525,6 +1554,13 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
               </p>
             </div>
           </div>
+
+          <TransferReconciliationCard
+            summary={transferReconciliation}
+            currencySymbol={symbol}
+            shopName={activeShop.name}
+            filterContextLabel={activeRangeSummary}
+          />
         </div>
       )}
     </div>

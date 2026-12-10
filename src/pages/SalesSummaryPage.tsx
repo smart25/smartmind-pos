@@ -19,10 +19,13 @@ import {
   DebtCustomer,
   PaymentMethod,
   Product,
+  ProductTransfer,
   SaleTransaction,
   Shop,
   User,
 } from '../types/pos';
+import { reconcileShopTransfersForPeriod } from '../utils/transferReconciliation';
+import { TransferReconciliationCard } from '../components/reports/TransferReconciliationCard';
 import {
   buildSalesSummaryReportData,
   filterAndSortSalesHistory,
@@ -47,6 +50,7 @@ interface SalesSummaryPageProps {
   products?: Product[];
   businessUsers?: User[];
   shopDebtCustomers?: DebtCustomer[];
+  transfers?: ProductTransfer[];
   currentUser: User;
 }
 
@@ -71,6 +75,7 @@ export const SalesSummaryPage: React.FC<SalesSummaryPageProps> = ({
   products = [],
   businessUsers = [],
   shopDebtCustomers = [],
+  transfers = [],
   currentUser,
 }) => {
   const draftStorageKey = `smartmind_sales_summary_draft_${shop.id}`;
@@ -128,6 +133,19 @@ export const SalesSummaryPage: React.FC<SalesSummaryPageProps> = ({
   });
   const [sortOrder, setSortOrder] = useState<SalesDateSortOrder>(
     () => savedDraft?.sortOrder ?? 'date_desc'
+  );
+
+  const transferReconciliation = useMemo(
+    () =>
+      reconcileShopTransfersForPeriod({
+        transfers,
+        shopId: shop.id,
+        businessId: business.id,
+        startDate,
+        endDate,
+        userId: staffFilter,
+      }),
+    [transfers, shop.id, business.id, startDate, endDate, staffFilter]
   );
 
   // Report Generation Modal State
@@ -916,6 +934,18 @@ export const SalesSummaryPage: React.FC<SalesSummaryPageProps> = ({
               </tfoot>
             )}
           </table>
+        </div>
+
+        {/* 3b. Product Transfers Reconciliation (Stock Movement — Excluded from Cash/Sales Revenue) */}
+        <div className="pt-4">
+          <TransferReconciliationCard
+            summary={transferReconciliation}
+            currencySymbol={symbol}
+            shopName={shop.name}
+            filterContextLabel={
+              staffFilter !== 'all' ? 'Filtered by selected staff & period' : undefined
+            }
+          />
         </div>
 
         {/* 4. Document Footer */}

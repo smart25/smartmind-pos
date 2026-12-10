@@ -44,6 +44,7 @@ import {
 import { SubscriptionStatusBanner } from './components/subscription/SubscriptionStatusBanner';
 import { SubscriptionExpiredScreen } from './components/subscription/SubscriptionExpiredScreen';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
+import { EndOfDayPage } from './pages/EndOfDayPage';
 import {
   checkShopQuota,
   checkStaffQuota,
@@ -59,6 +60,10 @@ import {
   summarizeExpiryAlerts,
   triggerNativeExpiryNotification,
 } from './utils/expiryNotifications';
+import {
+  buildCanonicalInvoicePaymentReference,
+  reconcileShopInvoicesToDebtBook,
+} from './utils/invoiceDebtReconciliation';
 import {
   getBusinessSubscription,
   subscribeToBusinessSubscription,
@@ -1613,121 +1618,29 @@ const activeShop = useMemo(() => {
     );
   }, [supplierSupplies, activeShop, activeBusiness.id]);
 
-  // Reconcile invoices with customer debt book transactions
+  // Reconcile invoices with customer debt book transactions (idempotent, canonical refs)
   useEffect(() => {
     if (!activeShop || !activeBusiness) return;
     if (invoices.length === 0 || debtCustomers.length === 0) return;
 
-    // Check for any invoice that has not been posted to debtTransactions
-    const shopTxs = debtTransactions.filter(
-      (t) => t.shopId === activeShop.id && t.businessId === activeBusiness.id
-    );
-    const recordedRefs = new Set(shopTxs.map((t) => t.reference).filter(Boolean));
+    const result = reconcileShopInvoicesToDebtBook({
+      shopId: activeShop.id,
+      businessId: activeBusiness.id,
+      invoices,
+      debtCustomers,
+      debtTransactions,
+      currentUser,
+    });
 
-    let hadUpdates = false;
-    let currentCustomers = [...debtCustomers];
-    const newTransactions: DebtTransaction[] = [];
-
-    const shopInvs = invoices.filter(
-      (inv) => inv.shopId === activeShop.id && inv.businessId === activeBusiness.id
-    );
-
-    for (const inv of shopInvs) {
-      if (inv.totalAmount <= 0) continue;
-      // Find matching customer
-      let targetCust = currentCustomers.find(
-        (c) =>
-          c.shopId === activeShop.id &&
-          c.businessId === activeBusiness.id &&
-          (c.id === inv.customerId ||
-            (c.phone && inv.customerPhone && c.phone.trim() === inv.customerPhone.trim()) ||
-            (c.fullName && inv.customerName && c.fullName.trim().toLowerCase() === inv.customerName.trim().toLowerCase()))
-      );
-
-      if (!targetCust) continue;
-
-      // Has this invoice been recorded as a credit?
-      if (!recordedRefs.has(inv.invoiceNumber)) {
-        const { updatedCustomer, transaction } = applyDebtTransaction(
-          targetCust,
-          'credit',
-          inv.totalAmount,
-          {
-            reference: inv.invoiceNumber,
-            notes: `Invoice ${inv.invoiceNumber} issued`,
-            user: currentUser,
-            timestampIso: inv.createdAt || formatPosTimestamp(),
-          }
-        );
-        targetCust = updatedCustomer;
-        currentCustomers = currentCustomers.map((c) =>
-          c.id === targetCust!.id ? targetCust! : c
-        );
-        newTransactions.push(transaction);
-        recordedRefs.add(inv.invoiceNumber);
-        hadUpdates = true;
-      }
-
-      // Check recorded payments
-      if (inv.payments && inv.payments.length > 0) {
-        for (const pmt of inv.payments) {
-          const pmtRef = pmt.paymentReference || `${inv.invoiceNumber}-PMT-${pmt.id}`;
-          if (!recordedRefs.has(pmtRef) && pmt.amount > 0) {
-            const { updatedCustomer, transaction } = applyDebtTransaction(
-              targetCust,
-              'deposit',
-              pmt.amount,
-              {
-                paymentMethod: pmt.paymentMethod,
-                reference: pmtRef,
-                notes: pmt.notes || `Payment for invoice ${inv.invoiceNumber}`,
-                user: currentUser,
-                timestampIso: pmt.recordedAt || formatPosTimestamp(),
-              }
-            );
-            targetCust = updatedCustomer;
-            currentCustomers = currentCustomers.map((c) =>
-              c.id === targetCust!.id ? targetCust! : c
-            );
-            newTransactions.push(transaction);
-            recordedRefs.add(pmtRef);
-            hadUpdates = true;
-          }
-        }
-      } else if (inv.amountPaid > 0) {
-        const pmtRef = `${inv.invoiceNumber}-PMT-INITIAL`;
-        if (!recordedRefs.has(pmtRef)) {
-          const { updatedCustomer, transaction } = applyDebtTransaction(
-            targetCust,
-            'deposit',
-            inv.amountPaid,
-            {
-              reference: pmtRef,
-              notes: `Initial payment for invoice ${inv.invoiceNumber}`,
-              user: currentUser,
-              timestampIso: inv.createdAt || formatPosTimestamp(),
-            }
-          );
-          targetCust = updatedCustomer;
-          currentCustomers = currentCustomers.map((c) =>
-            c.id === targetCust!.id ? targetCust! : c
-          );
-          newTransactions.push(transaction);
-          recordedRefs.add(pmtRef);
-          hadUpdates = true;
-        }
-      }
-    }
-
-    if (hadUpdates) {
-      setDebtCustomers(currentCustomers);
-      setDebtTransactions((prev) => [...newTransactions, ...prev]);
+    if (result.hadUpdates) {
+      setDebtCustomers(result.updatedCustomers);
+      setDebtTransactions((prev) => [...result.newTransactions, ...prev]);
 
       if (dataMode !== 'demo' && liveDataService) {
-        for (const cust of currentCustomers) {
+        for (const cust of result.changedCustomers) {
           void liveDataService.saveShopDebtCustomer(activeBusiness.id, activeShop.id, cust);
         }
-        for (const tx of newTransactions) {
+        for (const tx of result.newTransactions) {
           void liveDataService.saveShopDebtTransaction(activeBusiness.id, activeShop.id, tx);
         }
       }
@@ -5121,45 +5034,63 @@ useEffect(() => {
       paymentMethod?: PaymentMethod;
       reference?: string;
       notes?: string;
+      customerOverride?: DebtCustomer;
     }
-  ) => {
-    if (!activeShop) return;
-    const nowFormatted = formatPosTimestamp();
+  ): DebtCustomer | null => {
+    if (!activeShop) return null;
+    const trimmedRef = options?.reference?.trim();
 
-    setDebtCustomers((prev) => {
-      const targetCustomer = prev.find(
+    // Prevent duplicate posting when the same reference already exists for this shop
+    if (
+      trimmedRef &&
+      debtTransactions.some(
+        (tx) =>
+          tx.shopId === activeShop.id &&
+          tx.businessId === activeBusiness.id &&
+          tx.reference?.trim() === trimmedRef
+      )
+    ) {
+      return options?.customerOverride ?? null;
+    }
+
+    const targetCustomer =
+      options?.customerOverride ??
+      debtCustomers.find(
         (c) =>
           (c.id === customerId ||
-            (c.phone && options?.reference && c.phone === customerId)) &&
+            (c.phone && trimmedRef && c.phone === customerId)) &&
           c.shopId === activeShop.id &&
           c.businessId === activeBusiness.id
       );
-      if (!targetCustomer) return prev;
+    if (!targetCustomer) return null;
 
-      const { updatedCustomer, transaction } = applyDebtTransaction(
-        targetCustomer,
-        type,
-        amount,
-        {
-          paymentMethod: options?.paymentMethod,
-          reference: options?.reference,
-          notes: options?.notes,
-          user: currentUser,
-          timestampIso: nowFormatted,
-        }
-      );
-
-      setDebtTransactions((prevTx) => [transaction, ...prevTx]);
-
-      if (dataMode !== 'demo' && liveDataService) {
-        void liveDataService.saveShopDebtCustomer(activeBusiness.id, activeShop.id, updatedCustomer);
-        void liveDataService.saveShopDebtTransaction(activeBusiness.id, activeShop.id, transaction);
+    const nowFormatted = formatPosTimestamp();
+    const { updatedCustomer, transaction } = applyDebtTransaction(
+      targetCustomer,
+      type,
+      amount,
+      {
+        paymentMethod: options?.paymentMethod,
+        reference: trimmedRef || undefined,
+        notes: options?.notes,
+        user: currentUser,
+        timestampIso: nowFormatted,
       }
+    );
 
-      return prev.map((c) =>
-        c.id === updatedCustomer.id ? updatedCustomer : c
-      );
-    });
+    setDebtCustomers((prev) =>
+      prev.some((c) => c.id === updatedCustomer.id)
+        ? prev.map((c) => (c.id === updatedCustomer.id ? updatedCustomer : c))
+        : [updatedCustomer, ...prev]
+    );
+    setDebtTransactions((prevTx) => [transaction, ...prevTx]);
+
+    if (dataMode !== 'demo' && liveDataService) {
+      void liveDataService.saveShopDebtCustomer(activeBusiness.id, activeShop.id, updatedCustomer);
+      void liveDataService.saveShopDebtTransaction(activeBusiness.id, activeShop.id, transaction);
+    }
+
+    return updatedCustomer;
   };
 
   // =========================================================================
@@ -5184,6 +5115,7 @@ useEffect(() => {
 
     // Resolve or auto-register debt customer so invoice appears in Debt Book
     let targetCustomerId = invoiceData.customerId;
+    let resolvedCustomerOverride: DebtCustomer | undefined;
     if (!targetCustomerId || targetCustomerId === 'none') {
       const match = debtCustomers.find(
         (c) =>
@@ -5194,6 +5126,7 @@ useEffect(() => {
       );
       if (match) {
         targetCustomerId = match.id;
+        resolvedCustomerOverride = match;
       } else if (invoiceData.customerName?.trim() && invoiceData.customerPhone?.trim()) {
         const newCust = handleAddDebtCustomer({
           fullName: invoiceData.customerName.trim(),
@@ -5205,6 +5138,7 @@ useEffect(() => {
             : 'Registered from Invoicing workspace',
         });
         targetCustomerId = newCust.id;
+        resolvedCustomerOverride = newCust;
       }
     }
 
@@ -5223,16 +5157,25 @@ useEffect(() => {
 
     // Record credit and initial deposit transactions in Customer Debt Book
     if (targetCustomerId && targetCustomerId !== 'none') {
+      let workingCustomer = resolvedCustomerOverride;
       if (newInvoice.totalAmount > 0) {
-        handleRecordDebtTransaction(targetCustomerId, 'credit', newInvoice.totalAmount, {
-          reference: newInvoice.invoiceNumber,
-          notes: `Invoice ${newInvoice.invoiceNumber} issued`,
-        });
+        const afterCredit = handleRecordDebtTransaction(
+          targetCustomerId,
+          'credit',
+          newInvoice.totalAmount,
+          {
+            reference: newInvoice.invoiceNumber,
+            notes: `Invoice ${newInvoice.invoiceNumber} issued`,
+            customerOverride: workingCustomer,
+          }
+        );
+        if (afterCredit) workingCustomer = afterCredit;
       }
-      if (initialPaid > 0) {
+      if (initialPaid > 0 && (newInvoice.payments?.length ?? 0) === 0) {
         handleRecordDebtTransaction(targetCustomerId, 'deposit', initialPaid, {
           reference: `${newInvoice.invoiceNumber}-PMT-INITIAL`,
           notes: `Initial payment for invoice ${newInvoice.invoiceNumber}`,
+          customerOverride: workingCustomer,
         });
       }
     }
@@ -5251,60 +5194,57 @@ useEffect(() => {
     paymentReference?: string,
     notes?: string
   ) => {
+    const inv = invoices.find((i) => i.id === invoiceId);
+    if (!inv) return;
+
     const nowFormatted = formatPosTimestamp();
-    let updatedTargetInvoice: Invoice | null = null;
-    setInvoices((prev) =>
-      prev.map((inv) => {
-        if (inv.id !== invoiceId) return inv;
-
-        const currentPaid = inv.amountPaid || 0;
-        const newPaymentAmount = Math.max(0, amount);
-        const updatedAmountPaid = Math.min(
-          inv.totalAmount,
-          Math.round((currentPaid + newPaymentAmount) * 100) / 100
-        );
-        const newBalance = Math.max(
-          0,
-          Math.round((inv.totalAmount - updatedAmountPaid) * 100) / 100
-        );
-
-        let newStatus: InvoiceStatus = inv.status;
-        if (newBalance === 0) {
-          newStatus = 'paid';
-        } else if (updatedAmountPaid > 0) {
-          newStatus = 'partially_paid';
-        }
-
-        const newRecord: InvoicePaymentRecord = {
-          id: `pmt-${getUniqueTimestampSuffix()}`,
-          invoiceId,
-          amount: newPaymentAmount,
-          paymentMethod,
-          paymentReference: paymentReference?.trim() || undefined,
-          notes: notes?.trim() || undefined,
-          recordedByUserId: currentUser.id,
-          recordedByName: currentUser.fullName,
-          recordedAt: nowFormatted,
-        };
-
-        const existingPayments = inv.payments ?? [];
-
-        const updated: Invoice = {
-          ...inv,
-          amountPaid: updatedAmountPaid,
-          balanceRemaining: newBalance,
-          status: newStatus,
-          payments: [...existingPayments, newRecord],
-          updatedAt: nowFormatted,
-        };
-        updatedTargetInvoice = updated;
-        return updated;
-      })
+    const currentPaid = inv.amountPaid || 0;
+    const newPaymentAmount = Math.max(0, amount);
+    const updatedAmountPaid = Math.min(
+      inv.totalAmount,
+      Math.round((currentPaid + newPaymentAmount) * 100) / 100
+    );
+    const newBalance = Math.max(
+      0,
+      Math.round((inv.totalAmount - updatedAmountPaid) * 100) / 100
     );
 
-    // Also record the deposit in the Customer Debt Book
-    const inv = invoices.find((i) => i.id === invoiceId);
-    if (inv && amount > 0) {
+    let newStatus: InvoiceStatus = inv.status;
+    if (newBalance === 0) {
+      newStatus = 'paid';
+    } else if (updatedAmountPaid > 0) {
+      newStatus = 'partially_paid';
+    }
+
+    const newRecord: InvoicePaymentRecord = {
+      id: `pmt-${getUniqueTimestampSuffix()}`,
+      invoiceId,
+      amount: newPaymentAmount,
+      paymentMethod,
+      paymentReference: paymentReference?.trim() || undefined,
+      notes: notes?.trim() || undefined,
+      recordedByUserId: currentUser.id,
+      recordedByName: currentUser.fullName,
+      recordedAt: nowFormatted,
+    };
+
+    const existingPayments = inv.payments ?? [];
+    const updatedTargetInvoice: Invoice = {
+      ...inv,
+      amountPaid: updatedAmountPaid,
+      balanceRemaining: newBalance,
+      status: newStatus,
+      payments: [...existingPayments, newRecord],
+      updatedAt: nowFormatted,
+    };
+
+    setInvoices((prev) =>
+      prev.map((item) => (item.id === invoiceId ? updatedTargetInvoice : item))
+    );
+
+    // Record the deposit in the Customer Debt Book using the exact canonical reference
+    // so reconciliation never posts a duplicate entry.
+    if (newPaymentAmount > 0) {
       let targetCustId = inv.customerId;
       if (!targetCustId || targetCustId === 'none') {
         const match = debtCustomers.find(
@@ -5317,15 +5257,19 @@ useEffect(() => {
         if (match) targetCustId = match.id;
       }
       if (targetCustId && targetCustId !== 'none') {
-        handleRecordDebtTransaction(targetCustId, 'deposit', amount, {
+        const canonicalRef = buildCanonicalInvoicePaymentReference(
+          inv.invoiceNumber,
+          newRecord
+        );
+        handleRecordDebtTransaction(targetCustId, 'deposit', newPaymentAmount, {
           paymentMethod,
-          reference: paymentReference?.trim() || `${inv.invoiceNumber}-PMT-${getUniqueTimestampSuffix()}`,
+          reference: canonicalRef,
           notes: notes?.trim() || `Payment for invoice ${inv.invoiceNumber}`,
         });
       }
     }
 
-    if (dataMode !== 'demo' && liveDataService && updatedTargetInvoice && activeShop) {
+    if (dataMode !== 'demo' && liveDataService && activeShop) {
       void liveDataService.saveShopInvoice(activeBusiness.id, activeShop.id, updatedTargetInvoice);
     }
   };
@@ -6289,6 +6233,7 @@ useEffect(() => {
                 allShops={shops}
                 products={products}
                 transfers={transfers}
+                businessUsers={businessUsers}
                 categories={activeShopCategories}
                 dataMode={dataMode}
                 onInitiateTransfer={handleInitiateTransfer}
@@ -6361,6 +6306,7 @@ useEffect(() => {
                 products={activeShopProducts}
                 businessUsers={businessUsers}
                 shopDebtCustomers={activeShopDebtCustomers}
+                transfers={transfers}
                 currentUser={currentUser}
               />
             )}
@@ -6378,6 +6324,19 @@ useEffect(() => {
               />
             )}
 
+            {safeActiveView === 'end_of_day' && (
+              <EndOfDayPage
+                key={`eod-${activeShop.id}`}
+                business={activeBusiness}
+                shop={activeShop}
+                currentUser={currentUser}
+                businessUsers={businessUsers}
+                shopSales={activeShopSales}
+                shopDebtTransactions={activeShopDebtTransactions}
+                transfers={transfers}
+              />
+            )}
+
             {safeActiveView === 'reports' && (
               <ReportsPage
                 business={activeBusiness}
@@ -6387,6 +6346,7 @@ useEffect(() => {
                 businessUsers={businessUsers}
                 allProducts={products}
                 allSales={sales}
+                transfers={transfers}
                 onSwitchActiveShop={handleSwitchShopInWorkspace}
               />
             )}

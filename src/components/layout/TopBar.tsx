@@ -92,6 +92,10 @@ const VIEW_TITLES: Record<AppView, { title: string; subtitle: string }> = {
     title: 'Customer Debt Book',
     subtitle: 'Overview of credit & deposit transactions, customer balances & credit limits',
   },
+  end_of_day: {
+    title: 'End of Day (Z-Report)',
+    subtitle: 'Daily sales, tender reconciliation & stock transfers for Manager / Accounts sign-off',
+  },
   reports: {
     title: 'Business & Shop Reports',
     subtitle: 'Sales summaries, payment breakdowns & inventory valuation',

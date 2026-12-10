@@ -25,6 +25,7 @@ import {
   Barcode,
   Wallet,
   Banknote,
+  ClipboardCheck,
 } from 'lucide-react';
 import { AppView, Shop, User } from '../../types/pos';
 import { canUserAccessView } from '../../utils/posCalculations';
@@ -146,6 +147,12 @@ const NAV_ITEMS: NavItemConfig[] = [
     label: 'Debt Book',
     icon: BookOpen,
     isVisible: (u) => canUserAccessView(u, 'debt_book'),
+  },
+  {
+    id: 'end_of_day',
+    label: 'End of Day',
+    icon: ClipboardCheck,
+    isVisible: (u) => canUserAccessView(u, 'end_of_day'),
   },
   {
     id: 'reports',
