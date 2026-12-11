@@ -105,6 +105,7 @@ interface ProductsInventoryPageProps {
   onAddCategory: (name: string, description: string) => ProductCategory;
   onAddUnit: (name: string, abbreviation: string) => UnitOfMeasurement;
   onDeduplicateProducts?: (shopId: string) => Promise<{ mergedCount: number; removedCount: number }>;
+  initialSearchQuery?: string;
 }
 
 export const ProductsInventoryPage: React.FC<ProductsInventoryPageProps> = ({
@@ -124,6 +125,7 @@ export const ProductsInventoryPage: React.FC<ProductsInventoryPageProps> = ({
   onAddCategory,
   onAddUnit,
   onDeduplicateProducts,
+  initialSearchQuery,
 }) => {
   const draftStorageKey = `smartmind_inv_draft_${shop.id}`;
   const savedDraft = React.useMemo(() => {
@@ -168,8 +170,15 @@ export const ProductsInventoryPage: React.FC<ProductsInventoryPageProps> = ({
   );
 
   const [searchQuery, setSearchQuery] = useState<string>(
-    savedDraft?.searchQuery ?? ''
+    initialSearchQuery ?? savedDraft?.searchQuery ?? ''
   );
+
+  React.useEffect(() => {
+    if (initialSearchQuery !== undefined) {
+      setSearchQuery(initialSearchQuery);
+      setActiveSubTab('catalogue');
+    }
+  }, [initialSearchQuery]);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>(
     savedDraft?.selectedCategoryId ?? 'all'
   );

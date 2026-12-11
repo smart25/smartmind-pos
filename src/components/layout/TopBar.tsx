@@ -18,6 +18,8 @@ import { ExpiryNotificationBell } from './ExpiryNotificationBell';
 import type {
   ExpiryAlertMilestone,
   ExpiryNotificationItem,
+  LowStockNotificationItem,
+  StockAlertMilestone,
 } from '../../utils/expiryNotifications';
 import {
   getVisibleUsersForActor,
@@ -40,11 +42,14 @@ interface TopBarProps {
   onTriggerSync?: () => void;
   isSwitchingShop?: boolean;
   expiryAlerts?: ExpiryNotificationItem[];
+  lowStockAlerts?: LowStockNotificationItem[];
   readExpiryAlertKeys?: Set<string>;
   onMarkExpiryAlertRead?: (key: string) => void;
   onMarkAllExpiryAlertsRead?: () => void;
   canAccessExpiringProducts?: boolean;
+  canAccessInventory?: boolean;
   onOpenExpiringProducts?: (filter?: ExpiryAlertMilestone | 'all') => void;
+  onOpenLowStockInventory?: (filter?: StockAlertMilestone | 'all', productName?: string) => void;
 }
 
 const VIEW_TITLES: Record<AppView, { title: string; subtitle: string }> = {
@@ -142,11 +147,14 @@ export const TopBar: React.FC<TopBarProps> = ({
   onTriggerSync,
   isSwitchingShop = false,
   expiryAlerts = [],
+  lowStockAlerts = [],
   readExpiryAlertKeys = new Set<string>(),
   onMarkExpiryAlertRead,
   onMarkAllExpiryAlertsRead,
   canAccessExpiringProducts = false,
+  canAccessInventory = false,
   onOpenExpiringProducts,
+  onOpenLowStockInventory,
 }) => {
   const viewMeta = VIEW_TITLES[activeView] ?? {
     title: 'Products & Inventory',
@@ -241,14 +249,19 @@ export const TopBar: React.FC<TopBarProps> = ({
           shopName={activeShop.name}
         />
 
-        {/* Product Expiry Notification Bell (30d / 14d / 7d / Expired) */}
+        {/* Unified Shop Stock & Expiry Notification Bell */}
         <ExpiryNotificationBell
           alerts={expiryAlerts}
+          lowStockAlerts={lowStockAlerts}
           readKeys={readExpiryAlertKeys}
           onMarkRead={(key) => onMarkExpiryAlertRead?.(key)}
           onMarkAllRead={() => onMarkAllExpiryAlertsRead?.()}
           canAccessExpiringProducts={canAccessExpiringProducts}
+          canAccessInventory={canAccessInventory}
           onOpenExpiringProducts={(filter) => onOpenExpiringProducts?.(filter)}
+          onOpenLowStockInventory={(filter, productName) =>
+            onOpenLowStockInventory?.(filter, productName)
+          }
           shopName={activeShop.name}
         />
 

@@ -1146,7 +1146,7 @@ export function generateEndOfDayZReportHtml(options: {
   const symbol = business.currencySymbol || '₦';
   const isA4 = paperWidth === 'A4';
   const widthCss = isA4 ? '190mm' : paperWidth === '58mm' ? '48mm' : '72mm';
-  const fontSizeCss = isA4 ? '12px' : paperWidth === '58mm' ? '10px' : '11px';
+  const fontSizeCss = isA4 ? '12.5px' : paperWidth === '58mm' ? '11.5px' : '12.5px';
   const printedAt = new Date().toLocaleString('en-NG', {
     dateStyle: 'medium',
     timeStyle: 'short',
@@ -1161,7 +1161,7 @@ export function generateEndOfDayZReportHtml(options: {
           .map(
             (row) => `
           <div class="staff-block">
-            <div class="row bold"><span>${escapeHtml(row.staffName)}</span><span>${escapeHtml(formatCurrency(row.netSales, symbol))}</span></div>
+            <div class="row heavy"><span>${escapeHtml(row.staffName)}</span><span>${escapeHtml(formatCurrency(row.netSales, symbol))}</span></div>
             <div class="sub-row"><span>Rcpts: ${row.receiptCount} | Cash: ${escapeHtml(formatCurrency(row.expectedCash, symbol))}</span></div>
             <div class="sub-row"><span>POS: ${escapeHtml(formatCurrency(row.posCardSales + row.debtPosDeposits, symbol))} | Trf: ${escapeHtml(formatCurrency(row.bankTransferSales + row.debtTransferDeposits, symbol))}</span></div>
             ${
@@ -1185,37 +1185,41 @@ export function generateEndOfDayZReportHtml(options: {
     @page { margin: ${isA4 ? '14mm' : '2mm'}; }
     * { box-sizing: border-box; }
     body {
-      font-family: 'Courier New', Courier, monospace;
+      font-family: Arial, 'Segoe UI', Tahoma, sans-serif;
       width: ${widthCss};
       margin: 0 auto;
       padding: ${isA4 ? '8px 0' : '4px 0'};
-      color: #000;
+      color: #000000;
+      background: #ffffff;
       font-size: ${fontSizeCss};
-      line-height: 1.35;
+      font-weight: 700;
+      line-height: 1.4;
+      -webkit-print-color-adjust: exact;
     }
     .center { text-align: center; }
-    .bold { font-weight: 700; }
-    .title { font-size: ${isA4 ? '18px' : '14px'}; font-weight: 900; letter-spacing: 0.5px; }
+    .bold { font-weight: 800; }
+    .heavy { font-weight: 900; }
+    .title { font-size: ${isA4 ? '18px' : '15px'}; font-weight: 900; letter-spacing: 0.4px; }
     .banner {
-      border-top: 2px solid #000;
-      border-bottom: 2px solid #000;
-      padding: 4px 0;
+      border-top: 2px solid #000000;
+      border-bottom: 2px solid #000000;
+      padding: 5px 0;
       margin: 6px 0;
       font-weight: 900;
-      font-size: ${isA4 ? '14px' : '12px'};
+      font-size: ${isA4 ? '14px' : '13px'};
       text-align: center;
     }
-    .divider { border-top: 1px dashed #000; margin: 7px 0; }
-    .section-title { font-weight: 900; margin-bottom: 4px; text-transform: uppercase; }
-    .row { display: flex; justify-content: space-between; gap: 6px; margin: 2px 0; }
-    .sub-row { font-size: ${isA4 ? '11px' : '9.5px'}; color: #222; margin: 1px 0; }
-    .staff-block { padding: 3px 0; border-bottom: 1px dotted #888; }
+    .divider { border-top: 1.5px dashed #000000; margin: 7px 0; }
+    .section-title { font-weight: 900; margin-bottom: 4px; text-transform: uppercase; font-size: ${isA4 ? '13px' : '12px'}; }
+    .row { display: flex; justify-content: space-between; gap: 6px; margin: 2.5px 0; font-weight: 700; }
+    .sub-row { font-size: ${isA4 ? '11.5px' : '11px'}; color: #000000; font-weight: 700; margin: 1.5px 0; }
+    .staff-block { padding: 4px 0; border-bottom: 1px dotted #000000; }
     .total-box {
-      border: 1.5px solid #000;
-      padding: 6px;
-      margin: 6px 0;
+      border: 2px solid #000000;
+      padding: 7px;
+      margin: 7px 0;
     }
-    .sig-row { margin-top: 18px; border-top: 1px solid #000; padding-top: 3px; font-size: 10px; }
+    .sig-row { margin-top: 20px; border-top: 1.5px solid #000000; padding-top: 4px; font-size: 11px; font-weight: 700; }
   </style>
 </head>
 <body>

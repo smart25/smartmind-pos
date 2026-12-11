@@ -29,6 +29,28 @@ export interface ExpiryAlertCounts {
   total: number;
 }
 
+export type StockAlertMilestone = 'out_of_stock' | 'low_stock';
+
+export interface LowStockNotificationItem {
+  /** Unique per product + milestone (`out_of_stock` or `low_stock`) */
+  key: string;
+  productId: string;
+  productName: string;
+  sku: string;
+  stock: number;
+  reorderLevel: number;
+  unit: string;
+  milestone: StockAlertMilestone;
+  milestoneLabel: string;
+  urgency: 'critical' | 'warning';
+}
+
+export interface LowStockAlertCounts {
+  outOfStock: number;
+  lowStock: number;
+  total: number;
+}
+
 /**
  * Calculates calendar days between an expiry date (YYYY-MM-DD) and today (YYYY-MM-DD).
  * Negative = already expired, 0 = expires today, positive = days remaining.
@@ -196,11 +218,11 @@ export function summarizeExpiryAlerts(
 }
 
 /**
- * Removes saved keys that are no longer active (e.g., product sold out or expiry date updated).
+ * Removes saved keys that are no longer active (e.g., product restocked, sold out, or expiry date updated).
  */
 export function pruneStaleAlertKeys(
   savedKeys: Set<string>,
-  activeAlerts: ExpiryNotificationItem[]
+  activeAlerts: Array<{ key: string }>
 ): Set<string> {
   const activeKeySet = new Set(activeAlerts.map((a) => a.key));
   const next = new Set<string>();
@@ -208,6 +230,152 @@ export function pruneStaleAlertKeys(
     if (activeKeySet.has(key)) next.add(key);
   }
   return next;
+}
+
+/**
+ * Builds sorted Low Stock & Out of Stock notifications for active shop products
+ * whose stockQuantity has hit or dropped below their configured reorderLevel (> 0).
+ */
+export function buildLowStockNotifications(
+  products: Product[]
+): LowStockNotificationItem[] {
+  const alerts: LowStockNotificationItem[] = [];
+
+  for (const product of products) {
+    if (!product || product.isActive === false) continue;
+    const reorderLevel = product.reorderLevel ?? 0;
+    if (reorderLevel <= 0) continue;
+
+    const stock = product.stockQuantity ?? 0;
+    if (stock > reorderLevel) continue;
+
+    const isOut = stock <= 0;
+    const milestone: StockAlertMilestone = isOut ? 'out_of_stock' : 'low_stock';
+
+    alerts.push({
+      key: `stock::${product.id}::${milestone}`,
+      productId: product.id,
+      productName: product.name,
+      sku: product.sku || '',
+      stock,
+      reorderLevel,
+      unit: product.unit || 'pcs',
+      milestone,
+      milestoneLabel: isOut ? 'Out of Stock' : 'Low Stock',
+      urgency: isOut ? 'critical' : 'warning',
+    });
+  }
+
+  return alerts.sort((a, b) => {
+    if (a.milestone !== b.milestone) {
+      return a.milestone === 'out_of_stock' ? -1 : 1;
+    }
+    if (a.stock !== b.stock) return a.stock - b.stock;
+    return a.productName.localeCompare(b.productName);
+  });
+}
+
+export function countLowStockAlerts(
+  alerts: LowStockNotificationItem[]
+): LowStockAlertCounts {
+  let outOfStock = 0;
+  let lowStock = 0;
+  for (const alert of alerts) {
+    if (alert.milestone === 'out_of_stock') outOfStock += 1;
+    else lowStock += 1;
+  }
+  return { outOfStock, lowStock, total: alerts.length };
+}
+
+/**
+ * Combines newly triggered Expiry and/or Low Stock alerts into a single crisp
+ * toast + native OS notification summary so staff are never spammed.
+ */
+export function summarizeUnifiedShopAlerts(params: {
+  newExpiryAlerts: ExpiryNotificationItem[];
+  newLowStockAlerts: LowStockNotificationItem[];
+  shopName?: string;
+}): {
+  title: string;
+  body: string;
+  isUrgent: boolean;
+  primaryTarget: 'expiry' | 'low_stock';
+  expiryMilestone?: ExpiryAlertMilestone;
+  stockMilestone?: StockAlertMilestone;
+} {
+  const { newExpiryAlerts, newLowStockAlerts, shopName } = params;
+  const expCounts = countExpiryAlerts(newExpiryAlerts);
+  const stockCounts = countLowStockAlerts(newLowStockAlerts);
+
+  const hasExpiry = newExpiryAlerts.length > 0;
+  const hasStock = newLowStockAlerts.length > 0;
+  const suffix = shopName ? ` · ${shopName}` : '';
+
+  if (hasExpiry && !hasStock) {
+    const expSummary = summarizeExpiryAlerts(newExpiryAlerts, shopName);
+    const expiryMilestone: ExpiryAlertMilestone =
+      expCounts.expired > 0
+        ? 'expired'
+        : expCounts.in7Days > 0
+        ? 'in_7_days'
+        : expCounts.in14Days > 0
+        ? 'in_8_14_days'
+        : 'in_30_days';
+    return {
+      title: expSummary.title,
+      body: expSummary.body,
+      isUrgent: expCounts.expired > 0 || expCounts.in7Days > 0,
+      primaryTarget: 'expiry',
+      expiryMilestone,
+    };
+  }
+
+  if (hasStock && !hasExpiry) {
+    const parts: string[] = [];
+    if (stockCounts.outOfStock > 0) parts.push(`${stockCounts.outOfStock} out of stock`);
+    if (stockCounts.lowStock > 0) parts.push(`${stockCounts.lowStock} at/below reorder level`);
+
+    const topNames = newLowStockAlerts
+      .slice(0, 3)
+      .map((a) => `${a.productName} (${a.stock})`)
+      .join(', ');
+    const extra =
+      newLowStockAlerts.length > 3 ? ` +${newLowStockAlerts.length - 3} more` : '';
+
+    return {
+      title:
+        stockCounts.outOfStock > 0
+          ? `Out of Stock Alert${suffix}`
+          : `Low Stock Reorder Alert${suffix}`,
+      body: `${parts.join(', ')}. ${topNames}${extra}`,
+      isUrgent: stockCounts.outOfStock > 0,
+      primaryTarget: 'low_stock',
+      stockMilestone: stockCounts.outOfStock > 0 ? 'out_of_stock' : 'low_stock',
+    };
+  }
+
+  // Both expiry & low-stock triggered together
+  const parts: string[] = [];
+  if (expCounts.total > 0) parts.push(`${expCounts.total} expiry alert${expCounts.total === 1 ? '' : 's'}`);
+  if (stockCounts.outOfStock > 0) parts.push(`${stockCounts.outOfStock} out of stock`);
+  if (stockCounts.lowStock > 0) parts.push(`${stockCounts.lowStock} low stock`);
+
+  return {
+    title: `Shop Stock & Expiry Alerts${suffix}`,
+    body: `${parts.join(' · ')}. Open the Bell icon to review all items.`,
+    isUrgent: expCounts.expired > 0 || expCounts.in7Days > 0 || stockCounts.outOfStock > 0,
+    primaryTarget:
+      expCounts.expired > 0 || expCounts.in7Days > 0 ? 'expiry' : 'low_stock',
+    expiryMilestone:
+      expCounts.expired > 0
+        ? 'expired'
+        : expCounts.in7Days > 0
+        ? 'in_7_days'
+        : expCounts.in14Days > 0
+        ? 'in_8_14_days'
+        : 'in_30_days',
+    stockMilestone: stockCounts.outOfStock > 0 ? 'out_of_stock' : 'low_stock',
+  };
 }
 
 const READ_STORAGE_PREFIX = 'smartmind_expiry_read_v1';

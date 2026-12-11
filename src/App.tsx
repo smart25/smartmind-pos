@@ -53,11 +53,13 @@ import {
 } from './utils/subscriptionHelpers';
 import {
   buildExpiryNotifications,
+  buildLowStockNotifications,
   ExpiryAlertMilestone,
   loadSavedAlertKeys,
   pruneStaleAlertKeys,
   saveAlertKeys,
-  summarizeExpiryAlerts,
+  StockAlertMilestone,
+  summarizeUnifiedShopAlerts,
   triggerNativeExpiryNotification,
 } from './utils/expiryNotifications';
 import {
@@ -1441,18 +1443,22 @@ const activeShop = useMemo(() => {
   }, [products, activeShop, activeBusiness.id]);
 
   // ---------------------------------------------------------------------------
-  // Product Expiry Notifications (30d / 14d / 7d & Expired) — All Shop Roles
+  // Unified Shop Notifications (Expiry 30/14/7d + Low Stock / Out of Stock)
   // ---------------------------------------------------------------------------
   const [expiryTodayYmd, setExpiryTodayYmd] = useState<string>(() => getTodayYmd());
   const [expiringProductsFilter, setExpiringProductsFilter] = useState<
     'all' | ExpiryAlertMilestone
   >('all');
+  const [inventoryAlertSearch, setInventoryAlertSearch] = useState<string | undefined>(
+    undefined
+  );
   const [readExpiryAlertKeys, setReadExpiryAlertKeys] = useState<Set<string>>(
     () => new Set()
   );
   const [expiryToast, setExpiryToast] = useState<{
     title: string;
     body: string;
+    primaryTarget: 'expiry' | 'low_stock';
     milestone: 'all' | ExpiryAlertMilestone;
     isUrgent: boolean;
   } | null>(null);
@@ -1471,6 +1477,11 @@ const activeShop = useMemo(() => {
     [activeShopProducts, expiryTodayYmd]
   );
 
+  const activeShopLowStockAlerts = useMemo(
+    () => buildLowStockNotifications(activeShopProducts),
+    [activeShopProducts]
+  );
+
   // Sync per-user read keys and trigger one-time toast + native OS notification per milestone
   useEffect(() => {
     if (!currentUser?.id || !activeShop?.id) {
@@ -1478,47 +1489,49 @@ const activeShop = useMemo(() => {
       return;
     }
 
+    const allActiveAlerts = [...activeShopExpiryAlerts, ...activeShopLowStockAlerts];
+
     const savedRead = pruneStaleAlertKeys(
       loadSavedAlertKeys('read', currentUser.id, activeShop.id),
-      activeShopExpiryAlerts
+      allActiveAlerts
     );
     setReadExpiryAlertKeys(savedRead);
     saveAlertKeys('read', currentUser.id, activeShop.id, savedRead);
 
-    if (sessionStage !== 'workspace' || activeShopExpiryAlerts.length === 0) {
+    if (sessionStage !== 'workspace' || allActiveAlerts.length === 0) {
       return;
     }
 
     const savedNotified = pruneStaleAlertKeys(
       loadSavedAlertKeys('notified', currentUser.id, activeShop.id),
-      activeShopExpiryAlerts
+      allActiveAlerts
     );
-    const newlyTriggered = activeShopExpiryAlerts.filter(
+    const newlyTriggeredExpiry = activeShopExpiryAlerts.filter(
+      (alert) => !savedNotified.has(alert.key)
+    );
+    const newlyTriggeredStock = activeShopLowStockAlerts.filter(
       (alert) => !savedNotified.has(alert.key)
     );
 
-    if (newlyTriggered.length > 0) {
+    if (newlyTriggeredExpiry.length > 0 || newlyTriggeredStock.length > 0) {
       const nextNotified = new Set(savedNotified);
-      for (const item of newlyTriggered) {
+      for (const item of [...newlyTriggeredExpiry, ...newlyTriggeredStock]) {
         nextNotified.add(item.key);
       }
       saveAlertKeys('notified', currentUser.id, activeShop.id, nextNotified);
 
-      const summary = summarizeExpiryAlerts(newlyTriggered, activeShop.name);
-      const primaryMilestone: 'all' | ExpiryAlertMilestone =
-        summary.counts.expired > 0
-          ? 'expired'
-          : summary.counts.in7Days > 0
-          ? 'in_7_days'
-          : summary.counts.in14Days > 0
-          ? 'in_8_14_days'
-          : 'in_30_days';
+      const summary = summarizeUnifiedShopAlerts({
+        newExpiryAlerts: newlyTriggeredExpiry,
+        newLowStockAlerts: newlyTriggeredStock,
+        shopName: activeShop.name,
+      });
 
       setExpiryToast({
         title: summary.title,
         body: summary.body,
-        milestone: primaryMilestone,
-        isUrgent: summary.counts.expired > 0 || summary.counts.in7Days > 0,
+        primaryTarget: summary.primaryTarget,
+        milestone: summary.expiryMilestone ?? 'all',
+        isUrgent: summary.isUrgent,
       });
 
       void triggerNativeExpiryNotification(summary.title, summary.body);
@@ -1530,6 +1543,7 @@ const activeShop = useMemo(() => {
     activeShop?.id,
     activeShop?.name,
     activeShopExpiryAlerts,
+    activeShopLowStockAlerts,
     sessionStage,
   ]);
 
@@ -1555,16 +1569,28 @@ const activeShop = useMemo(() => {
 
   const handleMarkAllExpiryAlertsRead = useCallback(() => {
     if (!currentUser?.id || !activeShop?.id) return;
-    const next = new Set(activeShopExpiryAlerts.map((a) => a.key));
+    const next = new Set([
+      ...activeShopExpiryAlerts.map((a) => a.key),
+      ...activeShopLowStockAlerts.map((a) => a.key),
+    ]);
     setReadExpiryAlertKeys(next);
     saveAlertKeys('read', currentUser.id, activeShop.id, next);
-  }, [currentUser?.id, activeShop?.id, activeShopExpiryAlerts]);
+  }, [currentUser?.id, activeShop?.id, activeShopExpiryAlerts, activeShopLowStockAlerts]);
 
   const handleOpenExpiringProductsFromAlert = useCallback(
     (filter: 'all' | ExpiryAlertMilestone = 'all') => {
       if (!canUserAccessView(currentUser, 'expiring_products')) return;
       setExpiringProductsFilter(filter);
       setActiveView('expiring_products');
+    },
+    [currentUser]
+  );
+
+  const handleOpenLowStockInventoryFromAlert = useCallback(
+    (_filter: 'all' | StockAlertMilestone = 'all', productName?: string) => {
+      if (!canUserAccessView(currentUser, 'inventory')) return;
+      setInventoryAlertSearch(productName || '');
+      setActiveView('inventory');
     },
     [currentUser]
   );
@@ -6145,11 +6171,14 @@ useEffect(() => {
             onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
             onTriggerSync={syncPendingSalesWithCloud}
             expiryAlerts={activeShopExpiryAlerts}
+            lowStockAlerts={activeShopLowStockAlerts}
             readExpiryAlertKeys={readExpiryAlertKeys}
             onMarkExpiryAlertRead={handleMarkExpiryAlertRead}
             onMarkAllExpiryAlertsRead={handleMarkAllExpiryAlertsRead}
             canAccessExpiringProducts={canUserAccessView(currentUser, 'expiring_products')}
+            canAccessInventory={canUserAccessView(currentUser, 'inventory')}
             onOpenExpiringProducts={handleOpenExpiringProductsFromAlert}
+            onOpenLowStockInventory={handleOpenLowStockInventoryFromAlert}
           />
           {currentUser.role === 'business_owner' &&
             activeBusinessSubscription &&
@@ -6222,6 +6251,7 @@ useEffect(() => {
                 onAddCategory={handleAddCategory}
                 onAddUnit={handleAddUnit}
                 onDeduplicateProducts={handleDeduplicateProducts}
+                initialSearchQuery={inventoryAlertSearch}
               />
             )}
 
@@ -6474,7 +6504,21 @@ useEffect(() => {
             <p className="text-[11px] mt-0.5 leading-relaxed opacity-90">
               {expiryToast.body}
             </p>
-            {canUserAccessView(currentUser, 'expiring_products') ? (
+            {expiryToast.primaryTarget === 'low_stock' &&
+            canUserAccessView(currentUser, 'inventory') ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setExpiryToast(null);
+                  handleOpenLowStockInventoryFromAlert('all');
+                }}
+                className={`mt-2 text-[11px] font-bold underline underline-offset-2 ${
+                  expiryToast.isUrgent ? 'text-rose-800' : 'text-amber-900'
+                }`}
+              >
+                Review in Products &amp; Inventory →
+              </button>
+            ) : canUserAccessView(currentUser, 'expiring_products') ? (
               <button
                 type="button"
                 onClick={() => {

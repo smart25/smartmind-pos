@@ -2,9 +2,12 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildExpiryNotifications,
+  buildLowStockNotifications,
   countExpiryAlerts,
+  countLowStockAlerts,
   pruneStaleAlertKeys,
   summarizeExpiryAlerts,
+  summarizeUnifiedShopAlerts,
 } from './expiryNotifications';
 import type { Product } from '../types/pos';
 
@@ -103,5 +106,38 @@ describe('Product Expiry Notification Engine (30 / 14 / 7 Days & Expired)', () =
     assert.match(summary.title, /7-Day Expiry Alert/);
     assert.match(summary.body, /1 expiring in ≤7 days/);
     assert.match(summary.body, /Paracetamol 7d/);
+  });
+
+  it('triggers low_stock and out_of_stock alerts when stockQuantity hits reorderLevel and clears when restocked', () => {
+    const products: Product[] = [
+      { ...makeProduct('s1', 'Sugar Bag', null, 0, false), reorderLevel: 5 }, // out_of_stock
+      { ...makeProduct('s2', 'Milo Tin', null, 5, false), reorderLevel: 5 }, // hits reorderLevel -> low_stock
+      { ...makeProduct('s3', 'Peak Milk', null, 2, false), reorderLevel: 10 }, // below reorderLevel -> low_stock
+      { ...makeProduct('s4', 'Flour Bag', null, 25, false), reorderLevel: 5 }, // healthy -> ignored
+      { ...makeProduct('s5', 'No Reorder Item', null, 0, false), reorderLevel: 0 }, // reorderLevel 0 -> ignored
+    ];
+
+    const stockAlerts = buildLowStockNotifications(products);
+    assert.equal(stockAlerts.length, 3);
+    assert.deepEqual(
+      stockAlerts.map((a) => [a.productId, a.milestone]),
+      [
+        ['s1', 'out_of_stock'],
+        ['s3', 'low_stock'],
+        ['s2', 'low_stock'],
+      ]
+    );
+
+    const counts = countLowStockAlerts(stockAlerts);
+    assert.deepEqual(counts, { outOfStock: 1, lowStock: 2, total: 3 });
+
+    const unified = summarizeUnifiedShopAlerts({
+      newExpiryAlerts: [],
+      newLowStockAlerts: stockAlerts,
+      shopName: 'Asaba Branch',
+    });
+    assert.match(unified.title, /Out of Stock Alert/);
+    assert.match(unified.body, /1 out of stock, 2 at\/below reorder level/);
+    assert.equal(unified.primaryTarget, 'low_stock');
   });
 });

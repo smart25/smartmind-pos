@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Clock,
   CalendarClock,
+  Package,
   Check,
   CheckCheck,
   ChevronRight,
@@ -14,31 +15,41 @@ import {
 import {
   ExpiryAlertMilestone,
   ExpiryNotificationItem,
+  LowStockNotificationItem,
+  StockAlertMilestone,
   countExpiryAlerts,
+  countLowStockAlerts,
 } from '../../utils/expiryNotifications';
 import { formatExpiryDisplayDate } from '../../pages/ExpiringProductsPage';
 
 interface ExpiryNotificationBellProps {
   alerts: ExpiryNotificationItem[];
+  lowStockAlerts?: LowStockNotificationItem[];
   readKeys: Set<string>;
   onMarkRead: (key: string) => void;
   onMarkAllRead: () => void;
   canAccessExpiringProducts: boolean;
+  canAccessInventory?: boolean;
   onOpenExpiringProducts: (filter?: ExpiryAlertMilestone | 'all') => void;
+  onOpenLowStockInventory?: (filter?: StockAlertMilestone | 'all', productName?: string) => void;
   shopName: string;
 }
 
 export const ExpiryNotificationBell: React.FC<ExpiryNotificationBellProps> = ({
   alerts,
+  lowStockAlerts = [],
   readKeys,
   onMarkRead,
   onMarkAllRead,
   canAccessExpiringProducts,
+  canAccessInventory = canAccessExpiringProducts,
   onOpenExpiringProducts,
+  onOpenLowStockInventory,
   shopName,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
-  const [selectedTab, setSelectedTab] = useState<'all' | ExpiryAlertMilestone>('all');
+  const [sectionTab, setSectionTab] = useState<'all' | 'expiry' | 'low_stock'>('all');
+  const [selectedExpiryTab, setSelectedExpiryTab] = useState<'all' | ExpiryAlertMilestone>('all');
   const [browserPermission, setBrowserPermission] = useState<string>(() => {
     if (typeof window === 'undefined') return 'unsupported';
     if (window.smartmindDesktopApi?.showSystemNotification) return 'electron';
@@ -69,16 +80,30 @@ export const ExpiryNotificationBell: React.FC<ExpiryNotificationBellProps> = ({
     };
   }, [isOpen]);
 
-  const counts = useMemo(() => countExpiryAlerts(alerts), [alerts]);
-  const unreadCount = useMemo(
+  const expiryCounts = useMemo(() => countExpiryAlerts(alerts), [alerts]);
+  const stockCounts = useMemo(() => countLowStockAlerts(lowStockAlerts), [lowStockAlerts]);
+  const totalAlertCount = expiryCounts.total + stockCounts.total;
+
+  const unreadExpiryCount = useMemo(
     () => alerts.filter((a) => !readKeys.has(a.key)).length,
     [alerts, readKeys]
   );
+  const unreadStockCount = useMemo(
+    () => lowStockAlerts.filter((a) => !readKeys.has(a.key)).length,
+    [lowStockAlerts, readKeys]
+  );
+  const unreadCount = unreadExpiryCount + unreadStockCount;
 
-  const visibleAlerts = useMemo(() => {
-    if (selectedTab === 'all') return alerts;
-    return alerts.filter((a) => a.milestone === selectedTab);
-  }, [alerts, selectedTab]);
+  const visibleExpiryAlerts = useMemo(() => {
+    if (sectionTab === 'low_stock') return [];
+    if (selectedExpiryTab === 'all') return alerts;
+    return alerts.filter((a) => a.milestone === selectedExpiryTab);
+  }, [alerts, sectionTab, selectedExpiryTab]);
+
+  const visibleStockAlerts = useMemo(() => {
+    if (sectionTab === 'expiry') return [];
+    return lowStockAlerts;
+  }, [lowStockAlerts, sectionTab]);
 
   const handleRequestBrowserPermission = async () => {
     if (typeof Notification === 'undefined') return;
@@ -126,18 +151,20 @@ export const ExpiryNotificationBell: React.FC<ExpiryNotificationBellProps> = ({
     return `${daysLeft} days left`;
   };
 
+  const hasCriticalRemaining = expiryCounts.expired > 0 || stockCounts.outOfStock > 0;
+
   return (
     <div ref={containerRef} className="relative">
       <button
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
-        aria-label={`Product expiry notifications (${unreadCount} unread)`}
+        aria-label={`Shop stock and expiry notifications (${unreadCount} unread)`}
         title={
           unreadCount > 0
-            ? `${unreadCount} unread expiry alert${unreadCount === 1 ? '' : 's'}`
-            : counts.total > 0
-            ? `${counts.total} expiring/expired item${counts.total === 1 ? '' : 's'}`
-            : 'No expiry notifications'
+            ? `${unreadCount} unread shop alert${unreadCount === 1 ? '' : 's'}`
+            : totalAlertCount > 0
+            ? `${totalAlertCount} active stock/expiry alert${totalAlertCount === 1 ? '' : 's'}`
+            : 'No stock or expiry notifications'
         }
         className={`relative p-2 rounded-lg border transition-colors ${
           isOpen
@@ -152,7 +179,7 @@ export const ExpiryNotificationBell: React.FC<ExpiryNotificationBellProps> = ({
           <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center shadow-sm ring-2 ring-white">
             {unreadCount > 99 ? '99+' : unreadCount}
           </span>
-        ) : counts.expired > 0 ? (
+        ) : hasCriticalRemaining ? (
           <span
             className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-white"
             aria-hidden="true"
@@ -167,7 +194,7 @@ export const ExpiryNotificationBell: React.FC<ExpiryNotificationBellProps> = ({
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h3 className="text-sm font-bold text-slate-900">
-                  Product Expiry Alerts
+                  Shop Stock &amp; Expiry Alerts
                 </h3>
                 {unreadCount > 0 && (
                   <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-rose-100 text-rose-700">
@@ -176,7 +203,7 @@ export const ExpiryNotificationBell: React.FC<ExpiryNotificationBellProps> = ({
                 )}
               </div>
               <p className="text-[11px] text-slate-500 truncate">
-                {shopName} · 30d / 14d / 7d & Expired tracking
+                {shopName} · Low Stock &amp; 30d/14d/7d Expiry
               </p>
             </div>
             {unreadCount > 0 && (
@@ -192,36 +219,75 @@ export const ExpiryNotificationBell: React.FC<ExpiryNotificationBellProps> = ({
           </div>
 
           {/* Read-only cashier awareness banner */}
-          {!canAccessExpiringProducts && alerts.length > 0 && (
+          {!canAccessExpiringProducts && !canAccessInventory && totalAlertCount > 0 && (
             <div className="px-3.5 py-2 bg-amber-50 border-b border-amber-200/80 flex items-start gap-2 text-[11px] text-amber-900">
               <Info className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
               <span>
                 Please alert your <strong>Shop Manager</strong> or{' '}
-                <strong>Business Owner</strong> about expired or soon-to-expire stock below.
+                <strong>Business Owner</strong> about low-stock or expiring items below.
               </span>
             </div>
           )}
 
-          {/* Filter Pills */}
-          {alerts.length > 0 && (
-            <div className="px-3 py-2 border-b border-slate-100 flex items-center gap-1.5 overflow-x-auto">
+          {/* Main Category Tabs: All / Low Stock / Expiry */}
+          {totalAlertCount > 0 && (
+            <div className="px-3 py-2 border-b border-slate-100 flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSectionTab('all')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                  sectionTab === 'all'
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                All ({totalAlertCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSectionTab('low_stock')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                  sectionTab === 'low_stock'
+                    ? 'bg-amber-600 text-white'
+                    : 'bg-amber-50 text-amber-800 hover:bg-amber-100'
+                }`}
+              >
+                Low Stock ({stockCounts.total})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSectionTab('expiry')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                  sectionTab === 'expiry'
+                    ? 'bg-rose-600 text-white'
+                    : 'bg-rose-50 text-rose-800 hover:bg-rose-100'
+                }`}
+              >
+                Expiry ({expiryCounts.total})
+              </button>
+            </div>
+          )}
+
+          {/* Expiry Sub-Filter Pills (when viewing Expiry tab) */}
+          {sectionTab === 'expiry' && expiryCounts.total > 0 && (
+            <div className="px-3 py-1.5 bg-slate-50/70 border-b border-slate-100 flex items-center gap-1.5 overflow-x-auto">
               {[
-                { id: 'all' as const, label: 'All', count: counts.total },
-                { id: 'expired' as const, label: 'Expired', count: counts.expired },
-                { id: 'in_7_days' as const, label: '7d', count: counts.in7Days },
-                { id: 'in_8_14_days' as const, label: '14d', count: counts.in14Days },
-                { id: 'in_30_days' as const, label: '30d', count: counts.in30Days },
+                { id: 'all' as const, label: 'All', count: expiryCounts.total },
+                { id: 'expired' as const, label: 'Expired', count: expiryCounts.expired },
+                { id: 'in_7_days' as const, label: '7d', count: expiryCounts.in7Days },
+                { id: 'in_8_14_days' as const, label: '14d', count: expiryCounts.in14Days },
+                { id: 'in_30_days' as const, label: '30d', count: expiryCounts.in30Days },
               ]
                 .filter((tab) => tab.id === 'all' || tab.count > 0)
                 .map((tab) => (
                   <button
                     key={tab.id}
                     type="button"
-                    onClick={() => setSelectedTab(tab.id)}
-                    className={`px-2 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap transition-colors ${
-                      selectedTab === tab.id
-                        ? 'bg-slate-900 text-white'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    onClick={() => setSelectedExpiryTab(tab.id)}
+                    className={`px-2 py-0.5 rounded text-[10px] font-semibold whitespace-nowrap transition-colors ${
+                      selectedExpiryTab === tab.id
+                        ? 'bg-slate-800 text-white'
+                        : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
                     }`}
                   >
                     {tab.label} ({tab.count})
@@ -232,75 +298,149 @@ export const ExpiryNotificationBell: React.FC<ExpiryNotificationBellProps> = ({
 
           {/* Alert List */}
           <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
-            {visibleAlerts.length === 0 ? (
+            {visibleStockAlerts.length === 0 && visibleExpiryAlerts.length === 0 ? (
               <div className="px-4 py-8 text-center">
                 <Bell className="w-8 h-8 text-slate-300 mx-auto mb-2" />
                 <p className="text-sm font-semibold text-slate-700">
                   All clear!
                 </p>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  No in-stock products are expiring within the next 30 days.
+                  No low-stock items or products expiring within 30 days.
                 </p>
               </div>
             ) : (
-              visibleAlerts.map((alert) => {
-                const isUnread = !readKeys.has(alert.key);
-                return (
-                  <div
-                    key={alert.key}
-                    onClick={() => {
-                      if (isUnread) onMarkRead(alert.key);
-                      if (canAccessExpiringProducts) {
-                        setIsOpen(false);
-                        onOpenExpiringProducts(alert.milestone);
-                      }
-                    }}
-                    className={`px-3.5 py-2.5 flex items-start gap-2.5 transition-colors ${
-                      canAccessExpiringProducts ? 'cursor-pointer hover:bg-slate-50' : ''
-                    } ${isUnread ? 'bg-rose-50/35' : 'bg-white'}`}
-                  >
-                    <div className="mt-0.5">{renderUrgencyIcon(alert.urgency)}</div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-xs font-bold text-slate-900 truncate">
-                          {alert.productName}
-                        </p>
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold border whitespace-nowrap ${getBadgeStyle(
-                            alert.urgency
-                          )}`}
+              <>
+                {/* Low Stock / Out of Stock Rows */}
+                {visibleStockAlerts.map((alert) => {
+                  const isUnread = !readKeys.has(alert.key);
+                  const isOut = alert.milestone === 'out_of_stock';
+                  return (
+                    <div
+                      key={alert.key}
+                      onClick={() => {
+                        if (isUnread) onMarkRead(alert.key);
+                        if (canAccessInventory && onOpenLowStockInventory) {
+                          setIsOpen(false);
+                          onOpenLowStockInventory(alert.milestone, alert.productName);
+                        }
+                      }}
+                      className={`px-3.5 py-2.5 flex items-start gap-2.5 transition-colors ${
+                        canAccessInventory ? 'cursor-pointer hover:bg-slate-50' : ''
+                      } ${isUnread ? 'bg-amber-50/45' : 'bg-white'}`}
+                    >
+                      <div className="mt-0.5">
+                        <Package
+                          className={`w-4 h-4 shrink-0 ${
+                            isOut ? 'text-rose-600' : 'text-amber-600'
+                          }`}
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-bold text-slate-900 truncate">
+                            {alert.productName}
+                          </p>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold border whitespace-nowrap ${
+                              isOut
+                                ? 'bg-rose-100 text-rose-800 border-rose-200'
+                                : 'bg-amber-100 text-amber-800 border-amber-200'
+                            }`}
+                          >
+                            {isOut ? 'Out of Stock' : 'Low Stock'}
+                          </span>
+                        </div>
+                        <div className="mt-1 flex items-center flex-wrap gap-x-2.5 gap-y-0.5 text-[11px] text-slate-500">
+                          <span>
+                            In Stock:{' '}
+                            <strong
+                              className={isOut ? 'text-rose-700' : 'text-amber-800'}
+                            >
+                              {alert.stock} {alert.unit}
+                            </strong>
+                          </span>
+                          <span>·</span>
+                          <span>Reorder Level: {alert.reorderLevel}</span>
+                        </div>
+                      </div>
+                      {isUnread && (
+                        <button
+                          type="button"
+                          title="Mark as read"
+                          aria-label={`Mark ${alert.productName} low stock alert as read`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onMarkRead(alert.key);
+                          }}
+                          className="p-1 rounded-md text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 shrink-0"
                         >
-                          {formatDaysLabel(alert.daysLeft)}
-                        </span>
-                      </div>
-                      <div className="mt-1 flex items-center flex-wrap gap-x-2.5 gap-y-0.5 text-[11px] text-slate-500">
-                        <span>
-                          Stock:{' '}
-                          <strong className="text-slate-700">
-                            {alert.stock} {alert.unit}
-                          </strong>
-                        </span>
-                        <span>·</span>
-                        <span>Exp: {formatExpiryDisplayDate(alert.expiryDate)}</span>
-                      </div>
+                          <Check className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
-                    {isUnread && (
-                      <button
-                        type="button"
-                        title="Mark as read"
-                        aria-label={`Mark ${alert.productName} alert as read`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onMarkRead(alert.key);
-                        }}
-                        className="p-1 rounded-md text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 shrink-0"
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                );
-              })
+                  );
+                })}
+
+                {/* Expiry Rows */}
+                {visibleExpiryAlerts.map((alert) => {
+                  const isUnread = !readKeys.has(alert.key);
+                  return (
+                    <div
+                      key={alert.key}
+                      onClick={() => {
+                        if (isUnread) onMarkRead(alert.key);
+                        if (canAccessExpiringProducts) {
+                          setIsOpen(false);
+                          onOpenExpiringProducts(alert.milestone);
+                        }
+                      }}
+                      className={`px-3.5 py-2.5 flex items-start gap-2.5 transition-colors ${
+                        canAccessExpiringProducts ? 'cursor-pointer hover:bg-slate-50' : ''
+                      } ${isUnread ? 'bg-rose-50/35' : 'bg-white'}`}
+                    >
+                      <div className="mt-0.5">{renderUrgencyIcon(alert.urgency)}</div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-bold text-slate-900 truncate">
+                            {alert.productName}
+                          </p>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold border whitespace-nowrap ${getBadgeStyle(
+                              alert.urgency
+                            )}`}
+                          >
+                            {formatDaysLabel(alert.daysLeft)}
+                          </span>
+                        </div>
+                        <div className="mt-1 flex items-center flex-wrap gap-x-2.5 gap-y-0.5 text-[11px] text-slate-500">
+                          <span>
+                            Stock:{' '}
+                            <strong className="text-slate-700">
+                              {alert.stock} {alert.unit}
+                            </strong>
+                          </span>
+                          <span>·</span>
+                          <span>Exp: {formatExpiryDisplayDate(alert.expiryDate)}</span>
+                        </div>
+                      </div>
+                      {isUnread && (
+                        <button
+                          type="button"
+                          title="Mark as read"
+                          aria-label={`Mark ${alert.productName} alert as read`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onMarkRead(alert.key);
+                          }}
+                          className="p-1 rounded-md text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 shrink-0"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </>
             )}
           </div>
 
@@ -323,19 +463,34 @@ export const ExpiryNotificationBell: React.FC<ExpiryNotificationBellProps> = ({
               </span>
             )}
 
-            {canAccessExpiringProducts && (
-              <button
-                type="button"
-                onClick={() => {
-                  setIsOpen(false);
-                  onOpenExpiringProducts(selectedTab);
-                }}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-800"
-              >
-                Expiring Products
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
-            )}
+            <div className="flex items-center gap-2.5">
+              {canAccessInventory && sectionTab === 'low_stock' && onOpenLowStockInventory && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsOpen(false);
+                    onOpenLowStockInventory('all');
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-800"
+                >
+                  Inventory
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {canAccessExpiringProducts && sectionTab !== 'low_stock' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsOpen(false);
+                    onOpenExpiringProducts(selectedExpiryTab);
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-800"
+                >
+                  Expiring Products
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
