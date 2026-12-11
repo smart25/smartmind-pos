@@ -1,8 +1,9 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import {
   Truck,
   Plus,
   Search,
+  ScanBarcode,
   Phone,
   Mail,
   MapPin,
@@ -37,6 +38,7 @@ import {
   extractSaleDateYmd,
   filterProductsForSupplySearch,
   filterSupplierReportData,
+  findProductByBarcodeOrSku,
   formatCurrency,
   getDateRangeBoundsForPreset,
   getSupplierReportProducts,
@@ -157,6 +159,14 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
     () => savedDraft?.supplyNotes ?? ''
   );
   const [supplyErrors, setSupplyErrors] = useState<string[]>([]);
+  const [barcodeScanNotice, setBarcodeScanNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const supplySearchInputRef = useRef<HTMLInputElement>(null);
+  const supplyQtyInputRef = useRef<HTMLInputElement>(null);
+  const scanBufferRef = useRef<string>('');
+  const scanLastKeyTimeRef = useRef<number>(0);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -484,22 +494,94 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
     setAmountPaidManuallyEdited(false);
     setSupplyNotes('');
     setSupplyErrors([]);
+    setBarcodeScanNotice(null);
   };
 
-  const handleSelectProductForSupply = (product: Product) => {
-    setSelectedProductId(product.id);
-    setProductSearchQuery(product.name);
-    setQuickQuantity('1');
-    setQuickCostPrice(String(product.costPrice));
-    setSupplyErrors([]);
+  const handleSelectProductForSupply = useCallback(
+    (product: Product) => {
+      setSelectedProductId(product.id);
+      setProductSearchQuery(product.name);
+      setQuickQuantity('1');
+      setQuickCostPrice(String(product.costPrice));
+      setSupplyErrors([]);
 
-    if (!amountPaidManuallyEdited) {
-      const existingSum = supplyDraftItems
-        .filter((i) => i.productId !== product.id)
-        .reduce((s, i) => s + i.quantity * i.costPrice, 0);
-      setSupplyAmountPaid(String(existingSum + product.costPrice));
-    }
-  };
+      if (!amountPaidManuallyEdited) {
+        const existingSum = supplyDraftItems
+          .filter((i) => i.productId !== product.id)
+          .reduce((s, i) => s + i.quantity * i.costPrice, 0);
+        setSupplyAmountPaid(String(existingSum + product.costPrice));
+      }
+    },
+    [amountPaidManuallyEdited, supplyDraftItems]
+  );
+
+  const handleBarcodeScanForSupply = useCallback(
+    (rawCode: string): boolean => {
+      const trimmed = rawCode.trim();
+      if (!trimmed) return false;
+
+      const matched = findProductByBarcodeOrSku(
+        shopProducts,
+        shop.id,
+        business.id,
+        trimmed
+      );
+      if (matched) {
+        handleSelectProductForSupply(matched);
+        setBarcodeScanNotice({
+          type: 'success',
+          text: `Scanned: ${matched.name} — enter quantity & press Enter`,
+        });
+        window.requestAnimationFrame(() => {
+          supplyQtyInputRef.current?.focus();
+          supplyQtyInputRef.current?.select();
+        });
+        return true;
+      }
+
+      setBarcodeScanNotice({
+        type: 'error',
+        text: `No registered product found in ${shop.code} for barcode "${trimmed}".`,
+      });
+      return false;
+    },
+    [shopProducts, shop.code, handleSelectProductForSupply]
+  );
+
+  // Global hardware barcode scanner listener while Add Supplies modal is open
+  useEffect(() => {
+    if (!activeSupplySupplierId) return;
+
+    const handleWindowKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') {
+        return;
+      }
+
+      const now = Date.now();
+      if (e.key === 'Enter') {
+        const code = scanBufferRef.current.trim();
+        scanBufferRef.current = '';
+        if (code.length >= 4) {
+          e.preventDefault();
+          handleBarcodeScanForSupply(code);
+        }
+        return;
+      }
+
+      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (now - scanLastKeyTimeRef.current > 120) {
+          scanBufferRef.current = '';
+        }
+        scanBufferRef.current += e.key;
+        scanLastKeyTimeRef.current = now;
+      }
+    };
+
+    window.addEventListener('keydown', handleWindowKeyDown);
+    return () => window.removeEventListener('keydown', handleWindowKeyDown);
+  }, [activeSupplySupplierId, handleBarcodeScanForSupply]);
 
   const handleAddCurrentProductToBatch = () => {
     if (!selectedProduct) {
@@ -553,6 +635,10 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
     setQuickQuantity('1');
     setQuickCostPrice('');
     setSupplyErrors([]);
+    setBarcodeScanNotice(null);
+    window.requestAnimationFrame(() => {
+      supplySearchInputRef.current?.focus();
+    });
 
     if (!amountPaidManuallyEdited) {
       const nextTotal = nextItems.reduce(
@@ -1545,33 +1631,70 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
                   </span>
                 </div>
 
-                {/* Product Search Input */}
+                {/* Product Search / Barcode Scan Input */}
                 <div>
-                  <label
-                    htmlFor="supply-product-search"
-                    className="block text-xs font-semibold text-slate-700 mb-1"
-                  >
-                    Search Product
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label
+                      htmlFor="supply-product-search"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      Search or Scan Barcode
+                    </label>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
+                      <ScanBarcode className="w-3.5 h-3.5" />
+                      Scanner Ready
+                    </span>
+                  </div>
                   <div className="relative">
                     <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
+                      ref={supplySearchInputRef}
                       id="supply-product-search"
                       type="text"
                       value={productSearchQuery}
                       onChange={(e) => {
-                        setProductSearchQuery(e.target.value);
-                        if (
-                          selectedProduct &&
-                          e.target.value !== selectedProduct.name
-                        ) {
+                        const val = e.target.value;
+                        setProductSearchQuery(val);
+                        setBarcodeScanNotice(null);
+                        if (selectedProduct && val !== selectedProduct.name) {
                           setSelectedProductId('');
                         }
+                        // Auto-select immediately if scanned/pasted value matches an exact product barcode
+                        const trimmed = val.trim().toLowerCase();
+                        if (trimmed.length >= 4) {
+                          const exactBarcodeMatch = shopProducts.find(
+                            (p) =>
+                              p.barcode &&
+                              p.barcode.trim().toLowerCase() === trimmed
+                          );
+                          if (exactBarcodeMatch) {
+                            handleBarcodeScanForSupply(val);
+                          }
+                        }
                       }}
-                      placeholder="Search product by name, SKU, or barcode..."
-                      className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && productSearchQuery.trim()) {
+                          e.preventDefault();
+                          handleBarcodeScanForSupply(productSearchQuery);
+                        }
+                      }}
+                      placeholder="Scan barcode or search product by name / SKU..."
+                      className="w-full pl-9 pr-9 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
                     />
+                    <ScanBarcode className="w-4 h-4 text-emerald-600 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   </div>
+
+                  {barcodeScanNotice && (
+                    <p
+                      className={`mt-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg border ${
+                        barcodeScanNotice.type === 'success'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                          : 'bg-rose-50 border-rose-200 text-rose-700'
+                      }`}
+                    >
+                      {barcodeScanNotice.text}
+                    </p>
+                  )}
 
                   {/* Matching Products Picker List */}
                   <div className="mt-2 max-h-40 overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-100 bg-slate-50/60">
@@ -1638,10 +1761,17 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
                       Quantity
                     </label>
                     <input
+                      ref={supplyQtyInputRef}
                       id="supply-qty-input"
                       type="number"
                       min={1}
                       value={quickQuantity}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && selectedProduct) {
+                          e.preventDefault();
+                          handleAddCurrentProductToBatch();
+                        }
+                      }}
                       onChange={(e) => {
                         setQuickQuantity(e.target.value);
                         if (!amountPaidManuallyEdited && selectedProduct) {
