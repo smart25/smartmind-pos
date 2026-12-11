@@ -2771,7 +2771,7 @@ export const ProductsInventoryPage: React.FC<ProductsInventoryPageProps> = ({
                         <span className="font-semibold text-slate-600">{adj.previousQuantity}</span>
                       </div>
                       <div>
-                        <span className="text-[10px] text-slate-400 block">Delta</span>
+                        <span className="text-[10px] text-slate-400 block">Qty Changed</span>
                         <span
                           className={`font-bold ${
                             adj.quantityDelta >= 0 ? 'text-emerald-700' : 'text-rose-700'
@@ -2812,7 +2812,7 @@ export const ProductsInventoryPage: React.FC<ProductsInventoryPageProps> = ({
                     <th className="py-3 px-4 font-medium">SKU / Product</th>
                     <th className="py-3 px-4 font-medium">Adjustment Category</th>
                     <th className="py-3 px-4 font-medium text-right">Previous</th>
-                    <th className="py-3 px-4 font-medium text-right">Delta</th>
+                    <th className="py-3 px-4 font-medium text-right">Qty Changed</th>
                     <th className="py-3 px-4 font-medium text-right">New Stock</th>
                     <th className="py-3 px-4 font-medium">Operator / User</th>
                     <th className="py-3 px-4 font-medium">Audit Reason</th>

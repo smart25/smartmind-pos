@@ -1125,28 +1125,6 @@ export const StaffManagementPage: React.FC<StaffManagementPageProps> = ({
                   </div>
                 )}
 
-                {!editingStaff && (
-                  <div>
-                    <label
-                      htmlFor="staff-form-uid"
-                      className="block font-semibold text-slate-700 mb-1"
-                    >
-                      Firebase Auth UID (Optional)
-                    </label>
-                    <input
-                      id="staff-form-uid"
-                      type="text"
-                      value={staffUidInput}
-                      onChange={(e) => setStaffUidInput(e.target.value)}
-                      placeholder="e.g. 8JbTcgrEUOcAo9CdirSYzwMpari2 (from cashier screen)"
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-slate-900 font-mono text-xs focus:outline-none focus:border-emerald-600"
-                    />
-                    <p className="text-[10px] text-slate-500 mt-1">
-                      If the cashier already signed in and saw the &quot;No Business Membership&quot; screen, paste their UID here.
-                    </p>
-                  </div>
-                )}
-
                 <div>
                   <label
                     htmlFor="staff-form-role"
