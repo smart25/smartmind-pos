@@ -26,13 +26,16 @@ import {
 import {
   Business,
   Product,
+  ProductCategory,
   Shop,
   Supplier,
   SupplierSupplyRecord,
+  UnitOfMeasurement,
   User,
 } from '../types/pos';
 import {
   CreateSupplierInput,
+  ProductFormInput,
   SalesDateRangePreset,
   SupplyDraftItem,
   extractSaleDateYmd,
@@ -43,6 +46,7 @@ import {
   getDateRangeBoundsForPreset,
   getSupplierReportProducts,
   getTodayYmd,
+  validateProductInput,
   validateSupplierInput,
 } from '../utils/posCalculations';
 import { downloadSuppliersReportPdf } from '../utils/pdfGenerator';
@@ -62,6 +66,8 @@ interface SuppliersPageProps {
   shop: Shop;
   currentUser: User;
   shopProducts: Product[];
+  shopCategories?: ProductCategory[];
+  shopUnits?: UnitOfMeasurement[];
   shopSuppliers: Supplier[];
   shopSupplierSupplies: SupplierSupplyRecord[];
   onAddSupplier: (input: CreateSupplierInput) => Supplier;
@@ -72,6 +78,8 @@ interface SuppliersPageProps {
     notes?: string
   ) => void;
   onRecordSupplierPayment: (supplierId: string, amount: number) => void;
+  onSaveProduct?: (input: ProductFormInput, editingProductId?: string) => Product | undefined;
+  canCreateProduct?: boolean;
 }
 
 interface SuppliersFormDraft {
@@ -92,11 +100,15 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
   shop,
   currentUser,
   shopProducts,
+  shopCategories = [],
+  shopUnits = [],
   shopSuppliers,
   shopSupplierSupplies,
   onAddSupplier,
   onAddSupplierSupplies,
   onRecordSupplierPayment,
+  onSaveProduct,
+  canCreateProduct = false,
 }) => {
   const draftKey = `smartmind_suppliers_draft_${shop.id}`;
   const savedDraft = useMemo<Partial<SuppliersFormDraft> | null>(() => {
@@ -167,6 +179,24 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
   const supplyQtyInputRef = useRef<HTMLInputElement>(null);
   const scanBufferRef = useRef<string>('');
   const scanLastKeyTimeRef = useRef<number>(0);
+
+  // Inline "+ Add Product" modal state inside Add Supplies
+  const [showNewProductModal, setShowNewProductModal] = useState(false);
+  const [newProductForm, setNewProductForm] = useState<ProductFormInput>(() => ({
+    name: '',
+    sku: `${shop.code.split('-')[0]}-${Date.now().toString().slice(-4)}`,
+    barcode: '',
+    categoryId: shopCategories[0]?.id ?? '',
+    unit: shopUnits[0]?.name ?? 'Pack',
+    costPrice: 0,
+    sellingPrice: 0,
+    stockQuantity: 0,
+    reorderLevel: 5,
+    hasExpiry: false,
+    expiryDate: '',
+  }));
+  const [newProductSupplyQty, setNewProductSupplyQty] = useState<string>('1');
+  const [newProductErrors, setNewProductErrors] = useState<string[]>([]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -582,6 +612,77 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
     window.addEventListener('keydown', handleWindowKeyDown);
     return () => window.removeEventListener('keydown', handleWindowKeyDown);
   }, [activeSupplySupplierId, handleBarcodeScanForSupply]);
+
+  const handleOpenNewProductModal = (prefillQuery?: string) => {
+    const trimmed = (prefillQuery || '').trim();
+    const looksLikeBarcode = /^\d{4,}$/.test(trimmed);
+    setNewProductForm({
+      name: looksLikeBarcode ? '' : trimmed,
+      sku: `${shop.code.split('-')[0]}-${Date.now().toString().slice(-4)}`,
+      barcode: looksLikeBarcode ? trimmed : '',
+      categoryId: shopCategories[0]?.id ?? '',
+      unit: shopUnits[0]?.name ?? 'Pack',
+      costPrice: 0,
+      sellingPrice: 0,
+      stockQuantity: 0,
+      reorderLevel: 5,
+      hasExpiry: false,
+      expiryDate: '',
+    });
+    setNewProductSupplyQty('1');
+    setNewProductErrors([]);
+    setShowNewProductModal(true);
+  };
+
+  const handleSaveNewProductForSupply = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSaveProduct) return;
+
+    const cleanQty = Math.max(1, Math.floor(Number(newProductSupplyQty) || 0));
+    const productInput: ProductFormInput = {
+      ...newProductForm,
+      stockQuantity: 0, // Stock is credited when the supply batch is saved (prevents double counting)
+    };
+
+    const validation = validateProductInput(
+      productInput,
+      shopProducts,
+      shop.id
+    );
+    if (!validation.valid) {
+      setNewProductErrors([validation.error || 'Please check the product details.']);
+      return;
+    }
+
+    const created = onSaveProduct(productInput);
+    setShowNewProductModal(false);
+
+    if (created) {
+      setSelectedProductId(created.id);
+      setProductSearchQuery(created.name);
+      setQuickQuantity(String(cleanQty));
+      setQuickCostPrice(String(created.costPrice));
+      setSupplyErrors([]);
+      setBarcodeScanNotice({
+        type: 'success',
+        text: `Added "${created.name}" to ${shop.code} inventory and loaded ${cleanQty} ${created.unit} into this supply.`,
+      });
+
+      if (!amountPaidManuallyEdited) {
+        const existingSum = supplyDraftItems
+          .filter((i) => i.productId !== created.id)
+          .reduce((s, i) => s + i.quantity * i.costPrice, 0);
+        setSupplyAmountPaid(
+          String(Math.round((existingSum + cleanQty * created.costPrice) * 100) / 100)
+        );
+      }
+
+      window.requestAnimationFrame(() => {
+        supplyQtyInputRef.current?.focus();
+        supplyQtyInputRef.current?.select();
+      });
+    }
+  };
 
   const handleAddCurrentProductToBatch = () => {
     if (!selectedProduct) {
@@ -1621,14 +1722,26 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
 
               {/* Product Search Bar + Quantity + Cost Price Entry */}
               <div className="rounded-xl border border-slate-200 p-4 space-y-4 bg-white">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-xs sm:text-sm font-display font-bold text-slate-900 flex items-center gap-2">
                     <Package className="w-4 h-4 text-emerald-600" />
                     <span>Search Product, Add Quantity &amp; Cost Price</span>
                   </h4>
-                  <span className="text-xs text-slate-500">
-                    {shopProducts.length} products in {shop.code}
-                  </span>
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-xs text-slate-500">
+                      {shopProducts.length} products in {shop.code}
+                    </span>
+                    {canCreateProduct && onSaveProduct && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenNewProductModal(productSearchQuery)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-semibold transition-colors cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Product</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* Product Search / Barcode Scan Input */}
@@ -1699,9 +1812,21 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
                   {/* Matching Products Picker List */}
                   <div className="mt-2 max-h-40 overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-100 bg-slate-50/60">
                     {matchingProducts.length === 0 ? (
-                      <p className="p-3 text-xs text-slate-500 text-center">
-                        No matching products found for &ldquo;{productSearchQuery}&rdquo;
-                      </p>
+                      <div className="p-3 text-xs text-slate-500 text-center space-y-2">
+                        <p>
+                          No matching products found for &ldquo;{productSearchQuery}&rdquo;
+                        </p>
+                        {canCreateProduct && onSaveProduct && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenNewProductModal(productSearchQuery)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Add &ldquo;{productSearchQuery.trim() || 'New Product'}&rdquo; to Stock &amp; Supply</span>
+                          </button>
+                        )}
+                      </div>
                     ) : (
                       matchingProducts.slice(0, 8).map((prod) => {
                         const isSelected = prod.id === selectedProductId;
@@ -2232,6 +2357,265 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
                 )}
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* INLINE REGISTER NEW PRODUCT MODAL (FROM ADD SUPPLIES) */}
+      {showNewProductModal && activeSupplySupplier && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-emerald-600 flex items-center justify-center">
+                  <PackagePlus className="w-4 h-4 text-white" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-display font-bold">
+                    Register New Product for {activeSupplySupplier.fullName}
+                  </h3>
+                  <p className="text-[11px] text-slate-300">
+                    Adds product to {shop.name} &amp; loads it into this supply
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowNewProductModal(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-300"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleSaveNewProductForSupply}
+              className="p-5 space-y-3.5 overflow-y-auto text-xs"
+            >
+              {newProductErrors.length > 0 && (
+                <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 space-y-1">
+                  {newProductErrors.map((err, i) => (
+                    <p key={i}>{err}</p>
+                  ))}
+                </div>
+              )}
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Product Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newProductForm.name}
+                  onChange={(e) =>
+                    setNewProductForm((p) => ({ ...p, name: e.target.value }))
+                  }
+                  placeholder="e.g. Milo 500g Tin"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    SKU *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={newProductForm.sku}
+                    onChange={(e) =>
+                      setNewProductForm((p) => ({ ...p, sku: e.target.value }))
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Barcode (Optional / Scan)
+                  </label>
+                  <input
+                    type="text"
+                    value={newProductForm.barcode}
+                    onChange={(e) =>
+                      setNewProductForm((p) => ({ ...p, barcode: e.target.value }))
+                    }
+                    placeholder="Scan or type barcode"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Category
+                  </label>
+                  <select
+                    value={newProductForm.categoryId}
+                    onChange={(e) =>
+                      setNewProductForm((p) => ({ ...p, categoryId: e.target.value }))
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                  >
+                    {shopCategories.length === 0 ? (
+                      <option value="">General</option>
+                    ) : (
+                      shopCategories.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Unit
+                  </label>
+                  <select
+                    value={newProductForm.unit}
+                    onChange={(e) =>
+                      setNewProductForm((p) => ({ ...p, unit: e.target.value }))
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                  >
+                    {shopUnits.length === 0 ? (
+                      <option value="Pack">Pack</option>
+                    ) : (
+                      shopUnits.map((u) => (
+                        <option key={u.id} value={u.name}>
+                          {u.name}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Cost Price ({business.currencySymbol}) *
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    required
+                    value={newProductForm.costPrice}
+                    onChange={(e) =>
+                      setNewProductForm((p) => ({
+                        ...p,
+                        costPrice: Math.max(0, Number(e.target.value) || 0),
+                      }))
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono text-right"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Selling Price ({business.currencySymbol}) *
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    required
+                    value={newProductForm.sellingPrice}
+                    onChange={(e) =>
+                      setNewProductForm((p) => ({
+                        ...p,
+                        sellingPrice: Math.max(0, Number(e.target.value) || 0),
+                      }))
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono text-right"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Qty Supplied *
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    required
+                    value={newProductSupplyQty}
+                    onChange={(e) => setNewProductSupplyQty(e.target.value)}
+                    className="w-full px-3 py-2 border border-emerald-400 bg-emerald-50/40 rounded-lg font-mono text-right font-bold"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 items-end">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Reorder Level
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={newProductForm.reorderLevel}
+                    onChange={(e) =>
+                      setNewProductForm((p) => ({
+                        ...p,
+                        reorderLevel: Math.max(0, Number(e.target.value) || 0),
+                      }))
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono text-right"
+                  />
+                </div>
+                <label className="flex items-center gap-2 py-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(newProductForm.hasExpiry)}
+                    onChange={(e) =>
+                      setNewProductForm((p) => ({
+                        ...p,
+                        hasExpiry: e.target.checked,
+                        expiryDate: e.target.checked ? p.expiryDate : '',
+                      }))
+                    }
+                    className="rounded border-slate-300 text-emerald-600"
+                  />
+                  <span className="font-semibold text-slate-700">Has Expiry Date</span>
+                </label>
+              </div>
+
+              {newProductForm.hasExpiry && (
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Expiry Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={newProductForm.expiryDate || ''}
+                    onChange={(e) =>
+                      setNewProductForm((p) => ({ ...p, expiryDate: e.target.value }))
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+              )}
+
+              <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setShowNewProductModal(false)}
+                  className="px-4 py-2 rounded-lg border border-slate-200 text-slate-600 font-semibold hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-xs cursor-pointer"
+                >
+                  Save Product &amp; Load into Supply
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -4075,8 +4075,8 @@ useEffect(() => {
   const handleSaveProduct = (
     input: ProductFormInput,
     editingProductId?: string
-  ) => {
-    if (!activeShop) return;
+  ): Product | undefined => {
+    if (!activeShop) return undefined;
     const categoryObj = activeShopCategories.find(
       (c) => c.id === input.categoryId
     );
@@ -4086,7 +4086,7 @@ useEffect(() => {
       const existingProduct = products.find(
         (p) => p.id === editingProductId && p.shopId === activeShop.id
       );
-      if (!existingProduct) return;
+      if (!existingProduct) return undefined;
 
       const updatedProduct: Product = {
         ...existingProduct,
@@ -4127,6 +4127,7 @@ useEffect(() => {
           );
         });
       }
+      return updatedProduct;
     } else {
       const newProduct: Product = {
         id: generateUniqueProductId(products, activeShop.id),
@@ -4163,6 +4164,7 @@ useEffect(() => {
           );
         });
       }
+      return newProduct;
     }
   };
 
@@ -6388,11 +6390,15 @@ useEffect(() => {
                 shop={activeShop}
                 currentUser={currentUser}
                 shopProducts={activeShopProducts}
+                shopCategories={activeShopCategories}
+                shopUnits={activeShopUnits}
                 shopSuppliers={activeShopSuppliers}
                 shopSupplierSupplies={activeShopSupplierSupplies}
                 onAddSupplier={handleAddSupplier}
                 onAddSupplierSupplies={handleAddSupplierSupplies}
                 onRecordSupplierPayment={handleRecordSupplierPayment}
+                onSaveProduct={handleSaveProduct}
+                canCreateProduct={canUserAccessView(currentUser, 'inventory')}
               />
             )}
 
