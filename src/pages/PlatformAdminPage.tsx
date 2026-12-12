@@ -120,6 +120,7 @@ import {
   sendPasswordResetEmail,
   callSyncPlatformAdminClaims,
   callGrantPlatformAdminRole,
+  callManagePlatformSupportAdmin,
 } from '../firebase';
 import type {
   PlatformAdminSupportSessionResponse,
@@ -215,6 +216,7 @@ export interface PlatformAdminPageProps {
     updates: Partial<Shop>
   ) => Promise<void> | void;
   onUpdateSubscription?: (sub: BusinessSubscription) => Promise<void> | void;
+  onSupportAdminUpdated?: (updatedAdmin: User) => void;
   onRecordAuditLog?: (
     log: Omit<PlatformAdminAuditLog, 'id' | 'createdAt'>
   ) => Promise<void> | void;
@@ -288,6 +290,7 @@ export const PlatformAdminPage: React.FC<PlatformAdminPageProps> = ({
   onCreateShop,
   onUpdateShop,
   onUpdateSubscription,
+  onSupportAdminUpdated,
   onRecordAuditLog,
   onSwitchDemoUser,
   onSignOut,
@@ -296,10 +299,100 @@ export const PlatformAdminPage: React.FC<PlatformAdminPageProps> = ({
   onDeleteCustomRole,
 }) => {
   const isDemoMode = dataMode === 'demo';
+  const isSuperAdmin = currentUser.role === 'platform_admin';
+  const isSupportAdmin = currentUser.role === 'platform_support_admin';
 
   // Navigation State
   const [activeSection, setActiveSection] =
     useState<PlatformAdminSection>('overview');
+
+  // Support Admin Management State (Super Admin Only)
+  const [supportAdminModalOpen, setSupportAdminModalOpen] = useState(false);
+  const [editingSupportAdmin, setEditingSupportAdmin] = useState<User | null>(null);
+  const [supportAdminFullName, setSupportAdminFullName] = useState('');
+  const [supportAdminEmail, setSupportAdminEmail] = useState('');
+  const [supportAdminPassword, setSupportAdminPassword] = useState('');
+  const [supportAdminAssignedBizIds, setSupportAdminAssignedBizIds] = useState<string[]>([]);
+  const [supportAdminSaving, setSupportAdminSaving] = useState(false);
+
+  const supportAdminUsers = useMemo(
+    () =>
+      users
+        .filter((u) => u.role === 'platform_support_admin')
+        .sort((a, b) => (a.fullName || '').localeCompare(b.fullName || '')),
+    [users]
+  );
+
+  const handleOpenCreateSupportAdmin = () => {
+    setEditingSupportAdmin(null);
+    setSupportAdminFullName('');
+    setSupportAdminEmail('');
+    setSupportAdminPassword('');
+    setSupportAdminAssignedBizIds([]);
+    setSupportAdminModalOpen(true);
+  };
+
+  const handleOpenEditSupportAdmin = (admin: User) => {
+    setEditingSupportAdmin(admin);
+    setSupportAdminFullName(admin.fullName || '');
+    setSupportAdminEmail(admin.email || '');
+    setSupportAdminPassword('');
+    setSupportAdminAssignedBizIds(
+      Array.isArray(admin.assignedBusinessIds) ? admin.assignedBusinessIds : []
+    );
+    setSupportAdminModalOpen(true);
+  };
+
+  const handleSaveSupportAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isSuperAdmin || isDemoMode) return;
+    setSupportAdminSaving(true);
+    try {
+      const res = editingSupportAdmin
+        ? await callManagePlatformSupportAdmin({
+            action: 'update_businesses',
+            targetUserId: editingSupportAdmin.id,
+            assignedBusinessIds: supportAdminAssignedBizIds,
+          })
+        : await callManagePlatformSupportAdmin({
+            action: 'create',
+            fullName: supportAdminFullName.trim(),
+            email: supportAdminEmail.trim().toLowerCase(),
+            password: supportAdminPassword,
+            assignedBusinessIds: supportAdminAssignedBizIds,
+          });
+      if (res.data?.user && onSupportAdminUpdated) {
+        onSupportAdminUpdated(res.data.user as User);
+      }
+      showFeedback('success', res.data?.message || 'Support Admin saved.');
+      setSupportAdminModalOpen(false);
+    } catch (err: any) {
+      showFeedback('error', err?.message || 'Failed to save Support Admin.');
+    } finally {
+      setSupportAdminSaving(false);
+    }
+  };
+
+  const handleToggleSupportAdminStatus = async (admin: User) => {
+    if (!isSuperAdmin || isDemoMode) return;
+    const nextStatus = admin.status === 'active' ? 'suspended' : 'active';
+    setSupportAdminSaving(true);
+    try {
+      const res = await callManagePlatformSupportAdmin({
+        action: 'set_status',
+        targetUserId: admin.id,
+        status: nextStatus,
+      });
+      if (res.data?.user && onSupportAdminUpdated) {
+        onSupportAdminUpdated(res.data.user as User);
+      }
+      showFeedback('success', res.data?.message || `Support Admin ${nextStatus}.`);
+    } catch (err: any) {
+      showFeedback('error', err?.message || 'Failed to update Support Admin status.');
+    } finally {
+      setSupportAdminSaving(false);
+    }
+  };
   const [selectedWorkspaceBizId, setSelectedWorkspaceBizId] = useState<string>(
     businesses[0]?.id || ''
   );
@@ -1651,15 +1744,20 @@ if (!deleteResult) {
   // -------------------------------------------------------------
   const navigationTabs = [
     { id: 'overview', label: 'Platform Overview', icon: BarChart3 },
-    { id: 'businesses', label: 'All Businesses', icon: Building2 },
+    { id: 'businesses', label: isSupportAdmin ? 'Assigned Businesses' : 'All Businesses', icon: Building2 },
     { id: 'workspace', label: 'Business Workspaces', icon: Briefcase },
-    { id: 'shops', label: 'All Shops', icon: Store },
+    { id: 'shops', label: isSupportAdmin ? 'Assigned Shops' : 'All Shops', icon: Store },
     { id: 'sales', label: 'Global Sales', icon: ShoppingCart },
     { id: 'inventory', label: 'Inventory Overview', icon: Package },
     { id: 'users', label: 'Business Users', icon: Users },
-    { id: 'subscriptions', label: 'Subscriptions', icon: CreditCard },
-    { id: 'audit_logs', label: 'Activity Logs', icon: History },
-    { id: 'settings', label: 'Platform Settings', icon: Settings },
+    ...(isSuperAdmin
+      ? [
+          { id: 'subscriptions', label: 'Subscriptions', icon: CreditCard },
+          { id: 'audit_logs', label: 'Activity Logs', icon: History },
+          { id: 'support_admins', label: 'Support Admins', icon: UserPlus },
+          { id: 'settings', label: 'Platform Settings', icon: Settings },
+        ]
+      : []),
   ] as const;
 
   return (
@@ -1686,7 +1784,9 @@ if (!deleteResult) {
                 </h1>
                 <span className="px-2 py-0.5 text-xs font-semibold uppercase tracking-wider rounded-md bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 flex items-center gap-1">
                   <ShieldCheck className="w-3.5 h-3.5 text-indigo-300" />
-                  Global Platform Admin
+                  {isSuperAdmin
+                    ? 'Global Platform Admin'
+                    : `Support Admin (${businesses.length} Assigned)`}
                 </span>
               </div>
               <p className="text-xs text-slate-400">
@@ -2168,35 +2268,37 @@ if (!deleteResult) {
                 </p>
               </div>
 
-              <button
-                onClick={() => {
-                  setEditingBusiness(null);
-                  setShowOwnerPassword(false);
-                  setBusinessForm({
-                    name: '',
-                    legalName: '',
-                    businessType: 'Supermarket & Grocery Chain',
-                    registrationNumber: '',
-                    taxIdentificationNumber: '',
-                    ownerName: '',
-                    ownerEmail: '',
-                    ownerPassword: '',
-                    contactEmail: '',
-                    primaryPhone: '',
-                    headquartersAddress: '',
-                    currencyCode: 'NGN',
-                    currencySymbol: '₦',
-                    defaultTaxRatePercent: 7.5,
-                    status: 'active',
-                    notes: '',
-                  });
-                  setBusinessModalOpen(true);
-                }}
-                className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white shadow-md shadow-indigo-600/30 flex items-center space-x-1.5 transition self-start sm:self-auto"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Register New Business</span>
-              </button>
+              {isSuperAdmin && (
+                <button
+                  onClick={() => {
+                    setEditingBusiness(null);
+                    setShowOwnerPassword(false);
+                    setBusinessForm({
+                      name: '',
+                      legalName: '',
+                      businessType: 'Supermarket & Grocery Chain',
+                      registrationNumber: '',
+                      taxIdentificationNumber: '',
+                      ownerName: '',
+                      ownerEmail: '',
+                      ownerPassword: '',
+                      contactEmail: '',
+                      primaryPhone: '',
+                      headquartersAddress: '',
+                      currencyCode: 'NGN',
+                      currencySymbol: '₦',
+                      defaultTaxRatePercent: 7.5,
+                      status: 'active',
+                      notes: '',
+                    });
+                    setBusinessModalOpen(true);
+                  }}
+                  className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white shadow-md shadow-indigo-600/30 flex items-center space-x-1.5 transition self-start sm:self-auto"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Register New Business</span>
+                </button>
+              )}
             </div>
 
             {/* Filter Bar */}
@@ -4830,7 +4932,123 @@ if (!deleteResult) {
         {/* ========================================================= */}
         {/* SECTION 10: PLATFORM SETTINGS & SECURITY BOUNDARIES       */}
         {/* ========================================================= */}
-        {activeSection === 'settings' && (
+        {isSuperAdmin && activeSection === 'support_admins' && (
+          <div className="space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-xl font-bold text-white flex items-center gap-2">
+                  <UserPlus className="w-5 h-5 text-indigo-400" />
+                  <span>Platform Support Admins (Scoped Access)</span>
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Delegate setup &amp; support of specific businesses without granting permission to create businesses, touch billing, or manage subscriptions.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isDemoMode}
+                onClick={handleOpenCreateSupportAdmin}
+                className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white shadow-md flex items-center gap-1.5 transition disabled:opacity-50 self-start sm:self-auto"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Create Support Admin</span>
+              </button>
+            </div>
+
+            <div className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden">
+              {supportAdminUsers.length === 0 ? (
+                <div className="p-10 text-center space-y-2">
+                  <ShieldCheck className="w-9 h-9 text-slate-600 mx-auto" />
+                  <p className="text-sm font-semibold text-white">No Support Admins Created Yet</p>
+                  <p className="text-xs text-slate-400 max-w-md mx-auto">
+                    Create a Support Admin and assign specific businesses so they can help set up shops, products, staff, and printers without full Super Admin access.
+                  </p>
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-800">
+                  {supportAdminUsers.map((admin) => {
+                    const assignedList = Array.isArray(admin.assignedBusinessIds)
+                      ? admin.assignedBusinessIds
+                      : [];
+                    return (
+                      <div
+                        key={admin.id}
+                        className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-900/50"
+                      >
+                        <div className="space-y-1.5 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm font-bold text-white">
+                              {admin.fullName}
+                            </span>
+                            <span className="text-xs font-mono text-slate-400">
+                              {admin.email}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                admin.status === 'active'
+                                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                                  : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                              }`}
+                            >
+                              {admin.status}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] text-slate-400">
+                              Assigned Businesses ({assignedList.length}):
+                            </span>
+                            {assignedList.length === 0 ? (
+                              <span className="text-[11px] italic text-amber-400">
+                                None assigned yet
+                              </span>
+                            ) : (
+                              assignedList.map((bizId) => {
+                                const biz = businesses.find((b) => b.id === bizId);
+                                return (
+                                  <span
+                                    key={bizId}
+                                    className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[11px] text-slate-200"
+                                  >
+                                    {biz ? biz.name : bizId}
+                                  </span>
+                                );
+                              })
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={supportAdminSaving}
+                            onClick={() => handleOpenEditSupportAdmin(admin)}
+                            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white border border-slate-700 transition"
+                          >
+                            Edit Businesses
+                          </button>
+                          <button
+                            type="button"
+                            disabled={supportAdminSaving}
+                            onClick={() => void handleToggleSupportAdminStatus(admin)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
+                              admin.status === 'active'
+                                ? 'bg-rose-950/60 hover:bg-rose-900/70 text-rose-300 border-rose-800'
+                                : 'bg-emerald-950/60 hover:bg-emerald-900/70 text-emerald-300 border-emerald-800'
+                            }`}
+                          >
+                            {admin.status === 'active' ? 'Suspend' : 'Reactivate'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {isSuperAdmin && activeSection === 'settings' && (
           <div className="space-y-6">
             <div>
               <h2 className="text-xl font-bold text-white tracking-tight">
@@ -7121,6 +7339,169 @@ if (!deleteResult) {
                 Save Subscription
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      {/* Create / Edit Support Admin Modal (Super Admin Only) */}
+      {supportAdminModalOpen && isSuperAdmin && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs">
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-white">
+                  {editingSupportAdmin
+                    ? `Edit Assigned Businesses — ${editingSupportAdmin.fullName}`
+                    : 'Create Platform Support Admin'}
+                </h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Can only view, set up, and support the businesses checked below.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSupportAdminModalOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveSupportAdmin} className="p-5 space-y-4 text-xs">
+              {!editingSupportAdmin && (
+                <>
+                  <div>
+                    <label className="block font-semibold text-slate-300 mb-1">
+                      Full Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={supportAdminFullName}
+                      onChange={(e) => setSupportAdminFullName(e.target.value)}
+                      placeholder="e.g. Chinedu Support"
+                      className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-semibold text-slate-300 mb-1">
+                        Email Address *
+                      </label>
+                      <input
+                        type="email"
+                        required
+                        value={supportAdminEmail}
+                        onChange={(e) => setSupportAdminEmail(e.target.value)}
+                        placeholder="support@company.com"
+                        className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-300 mb-1">
+                        Login Password *
+                      </label>
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        value={supportAdminPassword}
+                        onChange={(e) => setSupportAdminPassword(e.target.value)}
+                        placeholder="Min. 6 characters"
+                        className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="font-semibold text-slate-300">
+                    Assign Businesses ({supportAdminAssignedBizIds.length} selected)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSupportAdminAssignedBizIds(businesses.map((b) => b.id))
+                      }
+                      className="text-[11px] text-indigo-400 hover:text-indigo-300"
+                    >
+                      Select All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSupportAdminAssignedBizIds([])}
+                      className="text-[11px] text-slate-400 hover:text-slate-300"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+                <div className="max-h-52 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950 divide-y divide-slate-800/80">
+                  {businesses.map((biz) => {
+                    const checked = supportAdminAssignedBizIds.includes(biz.id);
+                    return (
+                      <label
+                        key={biz.id}
+                        className="flex items-center justify-between px-3 py-2.5 hover:bg-slate-900 cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              setSupportAdminAssignedBizIds((prev) =>
+                                e.target.checked
+                                  ? [...prev, biz.id]
+                                  : prev.filter((id) => id !== biz.id)
+                              );
+                            }}
+                            className="rounded border-slate-600 text-indigo-600"
+                          />
+                          <div className="min-w-0">
+                            <p className="font-semibold text-white truncate">{biz.name}</p>
+                            <p className="text-[10px] text-slate-400 truncate">
+                              {biz.ownerName} · {biz.businessType}
+                            </p>
+                          </div>
+                        </div>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                            biz.status === 'active'
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : 'bg-rose-500/20 text-rose-300'
+                          }`}
+                        >
+                          {biz.status}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setSupportAdminModalOpen(false)}
+                  className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={supportAdminSaving}
+                  className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold disabled:opacity-60"
+                >
+                  {supportAdminSaving
+                    ? 'Saving...'
+                    : editingSupportAdmin
+                    ? 'Save Business Assignments'
+                    : 'Create Support Admin'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

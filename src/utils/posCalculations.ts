@@ -48,6 +48,7 @@ export interface CartCalculationResult {
  */
 export const ROLE_DEFAULT_PERMISSIONS: Record<UserRole, PermissionKey[]> = {
   platform_admin: [],
+  platform_support_admin: [],
   business_owner: [
     'manage_business_settings',
     'manage_shops',
@@ -182,9 +183,21 @@ export function getRoleLabel(role: UserRole | string): string {
  * Checks whether a user holds a specific permission.
  * Business owners hold all business & shop permissions for their own business.
  */
+export function isFullSuperAdmin(user?: Pick<User, 'role' | 'status'> | null): boolean {
+  return Boolean(user && user.status === 'active' && user.role === 'platform_admin');
+}
+
+export function isAnyPlatformAdmin(user?: Pick<User, 'role' | 'status'> | null): boolean {
+  return Boolean(
+    user &&
+      user.status === 'active' &&
+      (user.role === 'platform_admin' || user.role === 'platform_support_admin')
+  );
+}
+
 export function hasPermission(user: User, permission: PermissionKey): boolean {
   if (user.status !== 'active') return false;
-  if (user.role === 'platform_admin') return false;
+  if (user.role === 'platform_admin' || user.role === 'platform_support_admin') return false;
   if (user.role === 'business_owner') return true;
   return user.permissions.includes(permission);
 }
@@ -197,8 +210,10 @@ export function hasPermission(user: User, permission: PermissionKey): boolean {
  */
 export function canUserAccessView(user: User, view: AppView): boolean {
   if (user.status !== 'active') return false;
-  if (view === 'platform_admin') return user.role === 'platform_admin';
-  if (user.role === 'platform_admin') return false;
+  if (view === 'platform_admin') {
+    return user.role === 'platform_admin' || user.role === 'platform_support_admin';
+  }
+  if (user.role === 'platform_admin' || user.role === 'platform_support_admin') return false;
   if (user.role === 'business_owner') return true;
 
   switch (view) {

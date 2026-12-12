@@ -1528,6 +1528,9 @@ export class FirestoreCloudStoreProvider implements LiveCloudStoreProvider {
       role: d.role,
       roleLabel: d.roleLabel || d.role,
       assignedShopIds: Array.isArray(d.assignedShopIds) ? d.assignedShopIds : [],
+      ...(Array.isArray(d.assignedBusinessIds)
+        ? { assignedBusinessIds: d.assignedBusinessIds }
+        : {}),
       permissions: Array.isArray(d.permissions)
         ? d.permissions
         : ROLE_DEFAULT_PERMISSIONS[
@@ -3155,6 +3158,76 @@ export class LiveFirestoreDataService {
           status: 'ready',
           dataMode: 'live',
           user: activeAdminProfile,
+          dataset,
+          uid: cleanUid,
+          email: cleanEmail,
+          displayName: userProfile.fullName,
+          emailVerified: params.emailVerified,
+        };
+      }
+
+      // 2b. If Platform Support Admin: strictly load ONLY businesses in assignedBusinessIds
+      if (userProfile.role === 'platform_support_admin') {
+        const profileEmail = (userProfile.email || '').trim().toLowerCase();
+        if (
+          userProfile.id !== cleanUid ||
+          profileEmail !== cleanEmail ||
+          !isPlatformAdminBusinessSentinel(userProfile.businessId) ||
+          (Array.isArray(userProfile.assignedShopIds) &&
+            userProfile.assignedShopIds.length > 0)
+        ) {
+          return {
+            status: 'error',
+            dataMode: 'live',
+            uid: cleanUid,
+            email: cleanEmail,
+            displayName: cleanName,
+            emailVerified: params.emailVerified,
+            isBootstrapAdminCandidate: false,
+            errorCode: 'UNAUTHORIZED_PLATFORM_ADMIN_IDENTITY',
+            errorMessage: `SECURITY_VIOLATION: Support Admin account "${cleanEmail}" has an invalid tenant assignment.`,
+          };
+        }
+
+        const assignedIds = Array.isArray(userProfile.assignedBusinessIds)
+          ? userProfile.assignedBusinessIds
+          : [];
+        const businesses: Business[] = [];
+        const allShops: Shop[] = [];
+        const usersById = new Map<string, User>([[userProfile.id, userProfile]]);
+
+        for (const bizId of assignedIds) {
+          try {
+            const biz = await this.cloudProvider.getBusiness(bizId);
+            if (!biz || isKnownDemoRecord(biz) || isPlatformAdminBusinessSentinel(biz.id)) {
+              continue;
+            }
+            businesses.push(biz);
+
+            const bShops = await this.cloudProvider.listBusinessShops(biz.id);
+            allShops.push(...bShops.filter((s) => !isKnownDemoRecord(s)));
+
+            const bUsers = await this.cloudProvider.listBusinessUsers(biz.id);
+            for (const u of bUsers) {
+              if (!isKnownDemoRecord(u)) usersById.set(u.id, u);
+            }
+          } catch (err) {
+            console.warn(`[LiveSync] Support Admin skipping inaccessible business ${bizId}:`, err);
+          }
+        }
+
+        const dataset: LiveWorkspaceDataset = {
+          ...createEmptyLiveDataset(userProfile.id, userProfile.businessId),
+          businesses,
+          users: Array.from(usersById.values()),
+          shops: allShops,
+        };
+        saveUserScopedLiveCache(userProfile.id, dataset);
+
+        return {
+          status: 'ready',
+          dataMode: 'live',
+          user: userProfile,
           dataset,
           uid: cleanUid,
           email: cleanEmail,

@@ -27,8 +27,11 @@ import {
   executeResetUserPassword,
   executeSyncPlatformAdminClaims,
   executeGrantPlatformAdminRole,
+  executeManagePlatformSupportAdmin,
   GrantPlatformAdminRoleRequest,
   GrantPlatformAdminRoleResponse,
+  ManagePlatformSupportAdminRequest,
+  ManagePlatformSupportAdminResponse,
   SyncPlatformAdminClaimsResponse,
   ResetUserPasswordRequest,
   ProvisionBusinessRequest,
@@ -207,6 +210,20 @@ export const grantPlatformAdminRole = wrapCallable<
 >(
   (drivers, auth, data) =>
     executeGrantPlatformAdminRole(
+      drivers.dbDriver,
+      drivers.authDirectory,
+      auth,
+      data
+    ),
+  RESOLVED_DEPLOYMENT_REGION
+);
+
+export const managePlatformSupportAdmin = wrapCallable<
+  ManagePlatformSupportAdminRequest,
+  ManagePlatformSupportAdminResponse
+>(
+  (drivers, auth, data) =>
+    executeManagePlatformSupportAdmin(
       drivers.dbDriver,
       drivers.authDirectory,
       auth,

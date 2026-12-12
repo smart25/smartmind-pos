@@ -83,6 +83,22 @@ service cloud.firestore {
       );
     }
 
+    function isSupportAdminProfile(profile) {
+      return profile.status == 'active' &&
+        profile.role == 'platform_support_admin';
+    }
+
+    function isAssignedSupportAdminForBusiness(businessId) {
+      return isAuthenticated() &&
+        !isQuarantinedPreFirebaseId(businessId) &&
+        !isPlatformAdminBusinessSentinel(businessId) &&
+        hasUserDoc() &&
+        isSupportAdminProfile(getUserProfile()) &&
+        ('assignedBusinessIds' in getUserProfile()) &&
+        getUserProfile().assignedBusinessIds is list &&
+        businessId in getUserProfile().assignedBusinessIds;
+    }
+
     function isBusinessOwnerProfile(profile, businessId) {
       return profile.status == 'active' &&
         profile.role == 'business_owner' &&
@@ -117,13 +133,17 @@ service cloud.firestore {
     function canAccessShop(businessId, shopId) {
       return !isQuarantinedPreFirebaseId(businessId) &&
         !isQuarantinedPreFirebaseId(shopId) &&
-        (isPlatformAdmin() || (hasUserDoc() && isAssignedShopStaffProfile(getUserProfile(), businessId, shopId, ['shop_manager', 'cashier'])));
+        (isPlatformAdmin() ||
+         isAssignedSupportAdminForBusiness(businessId) ||
+         (hasUserDoc() && isAssignedShopStaffProfile(getUserProfile(), businessId, shopId, ['shop_manager', 'cashier'])));
     }
 
     function canManageShopCatalogue(businessId, shopId) {
       return !isQuarantinedPreFirebaseId(businessId) &&
         !isQuarantinedPreFirebaseId(shopId) &&
-        (isPlatformAdmin() || (hasUserDoc() && isAssignedShopStaffProfile(getUserProfile(), businessId, shopId, ['shop_manager'])));
+        (isPlatformAdmin() ||
+         isAssignedSupportAdminForBusiness(businessId) ||
+         (hasUserDoc() && isAssignedShopStaffProfile(getUserProfile(), businessId, shopId, ['shop_manager'])));
     }
 
     // Granular permission checks (Business Owner of the tenant has full operational authority; staff require explicit permission keys)
@@ -131,6 +151,7 @@ service cloud.firestore {
       return profile.status == 'active' && (
         profile.role == 'business_owner' ||
         profile.role == 'platform_admin' ||
+        profile.role == 'platform_support_admin' ||
         (profile.permissions is list && profile.permissions.hasAny(allowedKeys))
       );
     }
@@ -179,7 +200,7 @@ service cloud.firestore {
       ];
       let allowedFields = [
         'id', 'businessId', 'username', 'email', 'fullName',
-        'role', 'roleLabel', 'assignedShopIds', 'permissions',
+        'role', 'roleLabel', 'assignedShopIds', 'assignedBusinessIds', 'permissions',
         'status', 'schemaVersion', 'createdAt', 'updatedAt',
         'customRoleId', 'authUidLinked', 'emailVerified', 'authDisabled',
         'authAccountCreatedAt', 'passwordSetupStatus',
@@ -208,9 +229,10 @@ service cloud.firestore {
         data.username is string && data.username.size() >= 1 && data.username.size() <= 80 &&
         isValidEmail(data.email) &&
         data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
-        data.role in ['platform_admin', 'business_owner', 'shop_manager', 'cashier'] &&
+        data.role in ['platform_admin', 'platform_support_admin', 'business_owner', 'shop_manager', 'cashier'] &&
         data.roleLabel is string && data.roleLabel.size() >= 1 && data.roleLabel.size() <= 100 &&
         data.assignedShopIds is list && data.assignedShopIds.size() <= 50 &&
+        (!('assignedBusinessIds' in data) || (data.assignedBusinessIds is list && data.assignedBusinessIds.size() <= 100)) &&
         data.permissions is list && data.permissions.size() <= 30 &&
         (data.role != 'cashier' || (data.permissions.size() >= 1 && data.permissions.hasOnly(allowedCashierPerms))) &&
         (data.role != 'shop_manager' || (data.permissions.size() >= 1 && data.permissions.hasOnly(allowedManagerPerms))) &&
@@ -218,7 +240,10 @@ service cloud.firestore {
           isPlatformAdminBusinessSentinel(data.businessId) &&
           data.assignedShopIds.size() == 0 &&
           (hasPlatformAdminClaim() || data.email == "smartnwokolo@gmail.com")) ||
-         (data.role != 'platform_admin' &&
+         (data.role == 'platform_support_admin' &&
+          isPlatformAdminBusinessSentinel(data.businessId) &&
+          data.assignedShopIds.size() == 0) ||
+         (!(data.role in ['platform_admin', 'platform_support_admin']) &&
           !isPlatformAdminBusinessSentinel(data.businessId))) &&
         data.status in ['active', 'suspended'] &&
         data.schemaVersion is int && data.schemaVersion >= 1 &&
@@ -628,11 +653,13 @@ service cloud.firestore {
       allow get: if isAuthenticated() && (
         request.auth.uid == userId ||
         isPlatformAdmin() ||
+        isAssignedSupportAdminForBusiness(resource.data.businessId) ||
         (hasActiveProfile() && (getUserProfile().role == 'business_owner' || (('permissions' in getUserProfile()) && 'manage_staff' in getUserProfile().permissions)) && resource.data.businessId == getUserProfile().businessId)
       );
 
       allow list: if isAuthenticated() && (
         isPlatformAdmin() ||
+        isAssignedSupportAdminForBusiness(resource.data.businessId) ||
         (hasActiveProfile() && (getUserProfile().role == 'business_owner' || (('permissions' in getUserProfile()) && 'manage_staff' in getUserProfile().permissions)) && resource.data.businessId == getUserProfile().businessId)
       );
 
@@ -701,6 +728,7 @@ service cloud.firestore {
     // 3. Businesses (/businesses/{businessId})
     match /businesses/{businessId} {
       allow get: if isPlatformAdmin() ||
+        isAssignedSupportAdminForBusiness(businessId) ||
         (hasActiveProfile() && getUserProfile().businessId == businessId);
 
       allow list: if isPlatformAdmin();
@@ -725,12 +753,12 @@ service cloud.firestore {
       match /shops/{shopId} {
         allow get: if isPlatformAdmin() || canAccessShop(businessId, shopId);
 
-        allow list: if isPlatformAdmin() || isBusinessOwnerOf(businessId);
+        allow list: if isPlatformAdmin() || isAssignedSupportAdminForBusiness(businessId) || isBusinessOwnerOf(businessId);
 
-        allow create: if (isPlatformAdmin() || isBusinessOwnerOf(businessId)) &&
+        allow create: if (isPlatformAdmin() || isAssignedSupportAdminForBusiness(businessId) || isBusinessOwnerOf(businessId)) &&
           isValidShop(request.resource.data, businessId, shopId);
 
-        allow update: if (isPlatformAdmin() || isBusinessOwnerOf(businessId)) &&
+        allow update: if (isPlatformAdmin() || isAssignedSupportAdminForBusiness(businessId) || isBusinessOwnerOf(businessId)) &&
           isValidShop(request.resource.data, businessId, shopId) &&
           request.resource.data.createdAt == resource.data.createdAt &&
           request.resource.data.businessId == resource.data.businessId;

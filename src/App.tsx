@@ -123,6 +123,7 @@ import {
   getAuthorizedShopsForUser,
   getCurrencyOptionByCode,
   getDefaultViewForUser,
+  isAnyPlatformAdmin,
   getVisibleUsersForActor,
   hasPermission,
   isSyntheticClientUserId,
@@ -663,7 +664,7 @@ const isPlatformSupportMode = useMemo(() => {
     : NaN;
 
   return Boolean(
-    currentUser.role === 'platform_admin' &&
+    isAnyPlatformAdmin(currentUser) &&
     authenticatedUid &&
     session &&
     session.status === 'active' &&
@@ -715,7 +716,7 @@ useEffect(() => {
 // Until operational write paths are fully implemented, expose only
 // the initial support views. Do not grant ordinary Platform Admin permissions.
 const safeActiveView = useMemo<AppView>(() => {
-  if (currentUser.role === 'platform_admin') {
+  if (isAnyPlatformAdmin(currentUser)) {
     if (!isPlatformSupportMode) return 'platform_admin';
 
     // Support Mode exposes full shop operational surfaces for administrator
@@ -1166,7 +1167,7 @@ useEffect(() => {
 
   // Platform Admin has no tenant business outside a valid support session.
 const activeBusiness = useMemo<Business>(() => {
-  if (currentUser.role === 'platform_admin') {
+  if (isAnyPlatformAdmin(currentUser)) {
     if (!isPlatformSupportMode || !activeSupportSession) {
       return EMPTY_BUSINESS_FALLBACK;
     }
@@ -1221,7 +1222,7 @@ const activeBusiness = useMemo<Business>(() => {
 
   // Authorized shops for the signed-in user (enforces businessId match, suspended business check, and role/assignment rules)
   const authorizedShops = useMemo(() => {
-    if (currentUser.role === 'platform_admin' && isPlatformSupportMode && activeSupportSession) {
+    if (isAnyPlatformAdmin(currentUser) && isPlatformSupportMode && activeSupportSession) {
       return shops.filter((s) => s.businessId === activeSupportSession.businessId);
     }
     return getAuthorizedShopsForUser(currentUser, shops, businesses);
@@ -1393,7 +1394,7 @@ const activeBusiness = useMemo<Business>(() => {
   // Active shop object (must be within authorizedShops)
   // Support Mode resolves only the shop authorized by its server-issued session.
 const activeShop = useMemo(() => {
-  if (currentUser.role === 'platform_admin') {
+  if (isAnyPlatformAdmin(currentUser)) {
   if (!isPlatformSupportMode || !activeSupportSession || activeBusiness.id === 'unassigned') {
       return null;
     }
@@ -2061,7 +2062,7 @@ const activeShop = useMemo(() => {
     cloudSyncService.setActiveActor(res.user);
     setCurrentUserId(res.user.id);
 
-    if (res.user.role === 'platform_admin') {
+    if (isAnyPlatformAdmin(res.user)) {
       if (options?.preserveWorkspaceContext && isPlatformSupportMode && activeSupportSession) {
         return;
       }
@@ -2448,7 +2449,7 @@ useEffect(() => {
     setCurrentUserId(user.id);
     setInspectedSale(null);
 
-    if (user.role === 'platform_admin') {
+    if (isAnyPlatformAdmin(user)) {
       setActiveShopId(null);
       setSessionStage('platform_admin');
       return;
@@ -3634,7 +3635,7 @@ useEffect(() => {
 
   const handleDeleteStaff = async (userId: string): Promise<void> => {
     const targetUser = users.find((u) => u.id === userId);
-    if (!targetUser || targetUser.role === 'platform_admin' || targetUser.id === currentUser.id) {
+    if (!targetUser || isAnyPlatformAdmin(targetUser) || targetUser.id === currentUser.id) {
       throw new Error('Cannot delete your own account or a Platform Administrator.');
     }
     if (dataMode !== 'demo' && liveDataService) {
@@ -5801,7 +5802,7 @@ useEffect(() => {
   // STAGE 2: PLATFORM ADMINISTRATOR CONSOLE
   // =========================================================================
   if (
-  currentUser.role === 'platform_admin' &&
+  isAnyPlatformAdmin(currentUser) &&
   !isPlatformSupportMode
 ) {
     return (
@@ -5826,6 +5827,14 @@ useEffect(() => {
             onCreateBusiness={handleCreateBusiness}
             onUpdateBusiness={handleUpdateBusiness}
             onToggleBusinessStatus={handleToggleBusinessStatus}
+            onSupportAdminUpdated={(updatedAdmin) => {
+              setUsers((prev) => {
+                const exists = prev.some((u) => u.id === updatedAdmin.id);
+                return exists
+                  ? prev.map((u) => (u.id === updatedAdmin.id ? updatedAdmin : u))
+                  : [updatedAdmin, ...prev];
+              });
+            }}
             onResetUserPassword={handleResetUserPassword}
             onRepairBusinessOwnerAuth={
               dataMode !== 'demo' ? handleRepairBusinessOwnerAuth : undefined

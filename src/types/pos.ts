@@ -9,6 +9,7 @@
 
 export type UserRole =
   | 'platform_admin'
+  | 'platform_support_admin'
   | 'business_owner'
   | 'shop_manager'
   | 'cashier';
@@ -105,6 +106,10 @@ export interface User {
    * For platform_admin, POS shop transaction workspaces are not automatically inherited.
    */
   assignedShopIds: string[];
+  /**
+   * For platform_support_admin, restricts access strictly to these assigned Business IDs.
+   */
+  assignedBusinessIds?: string[];
   permissions: PermissionKey[];
   status: AccountStatus;
   createdAt: string;
@@ -625,6 +630,7 @@ export type PlatformAdminSection =
   | 'users'
   | 'subscriptions'
   | 'audit_logs'
+  | 'support_admins'
   | 'settings';
 
 export type BusinessWorkspaceTab =

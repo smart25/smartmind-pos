@@ -868,16 +868,23 @@ function assertVerifiedAuthContext(
 
 async function assertCallerIsActivePlatformAdmin(
   tx: ServerTransactionContext,
-  auth: CallableAuthContext
+  auth: CallableAuthContext,
+  options?: { allowSupportAdminForBusinessId?: string }
 ): Promise<Record<string, any>> {
   const hasAdminClaim =
     auth.token?.role === 'platform_admin' ||
     auth.token?.platform_admin === true;
+  const hasSupportClaim = auth.token?.role === 'platform_support_admin';
 
   const callerProfile = await tx.getDoc(`users/${auth.uid}`);
   const callerEmail = (auth.token?.email || '').trim().toLowerCase();
 
-  if (!hasAdminClaim && (!callerEmail || !isAuthorizedPlatformAdminEmail(callerEmail))) {
+  if (
+    !hasAdminClaim &&
+    !hasSupportClaim &&
+    (!callerEmail || !isAuthorizedPlatformAdminEmail(callerEmail)) &&
+    callerProfile?.role !== 'platform_support_admin'
+  ) {
     throw new Error(
       `PERMISSION_DENIED: User "${callerEmail || auth.uid}" is not authorized as the Platform Administrator.`
     );
@@ -891,6 +898,32 @@ async function assertCallerIsActivePlatformAdmin(
 
   if (callerProfile.status !== 'active') {
     throw new Error('PERMISSION_DENIED: Caller user profile is suspended.');
+  }
+
+  // Assigned Platform Support Admin (scoped strictly to assignedBusinessIds)
+  if (callerProfile.role === 'platform_support_admin') {
+    const allowedBiz = options?.allowSupportAdminForBusinessId;
+    if (!allowedBiz) {
+      throw new Error(
+        'PERMISSION_DENIED: Platform Support Admins cannot perform Super Administrator actions (business creation, billing, subscriptions, or admin management).'
+      );
+    }
+    if (allowedBiz !== '*') {
+      const assigned = Array.isArray(callerProfile.assignedBusinessIds)
+        ? callerProfile.assignedBusinessIds
+        : [];
+      if (!assigned.includes(allowedBiz)) {
+        throw new Error(
+          `PERMISSION_DENIED: This business (${allowedBiz}) is not assigned to your Support Admin account.`
+        );
+      }
+    }
+    if (callerProfile.id !== auth.uid) {
+      throw new Error(
+        'PERMISSION_DENIED: Caller profile identity does not match the verified Support Admin account.'
+      );
+    }
+    return callerProfile;
   }
 
   if (callerProfile.role !== 'platform_admin') {
@@ -960,7 +993,8 @@ export async function executeStartPlatformAdminSupportSession(
   return dbDriver.runTransaction(async (tx) => {
     const callerAdmin = await assertCallerIsActivePlatformAdmin(
       tx,
-      verifiedAuth
+      verifiedAuth,
+      { allowSupportAdminForBusinessId: input.businessId }
     );
 
     const businessPath = `businesses/${input.businessId}`;
@@ -1099,7 +1133,8 @@ export async function executeEndPlatformAdminSupportSession(
   return dbDriver.runTransaction(async (tx) => {
     const callerAdmin = await assertCallerIsActivePlatformAdmin(
       tx,
-      verifiedAuth
+      verifiedAuth,
+      { allowSupportAdminForBusinessId: '*' }
     );
 
     const sessionPath =
@@ -1215,7 +1250,9 @@ export async function executeGetPlatformAdminSupportSession(
   const verifiedAuth = assertVerifiedAuthContext(auth);
 
   return dbDriver.runTransaction(async (tx) => {
-    await assertCallerIsActivePlatformAdmin(tx, verifiedAuth);
+    await assertCallerIsActivePlatformAdmin(tx, verifiedAuth, {
+      allowSupportAdminForBusinessId: '*',
+    });
 
     const session = await tx.getDoc(
       `platform_support_sessions/${verifiedAuth.uid}`
@@ -2478,13 +2515,17 @@ export async function executeSyncPosOperation(
     }
 
     // PLATFORM ADMIN SUPPORT SESSION AUTHORIZATION
-const isPlatformAdmin = callerProfile.role === 'platform_admin';
+const isPlatformAdmin =
+  callerProfile.role === 'platform_admin' ||
+  callerProfile.role === 'platform_support_admin';
 
 let platformSupportSession: Record<string, any> | null = null;
 
 if (isPlatformAdmin) {
   try {
-    await assertCallerIsActivePlatformAdmin(tx, verifiedAuth);
+    await assertCallerIsActivePlatformAdmin(tx, verifiedAuth, {
+      allowSupportAdminForBusinessId: req.businessId,
+    });
   } catch {
     return {
       outcome: 'rejected_unauthorized',
@@ -3633,12 +3674,16 @@ export async function executeInviteAuthorizedStaff(
 
     const isAuthorizedOwner =
   caller.role === 'business_owner' && caller.businessId === input.businessId;
-const isAuthorizedAdmin = caller.role === 'platform_admin';
+const isAuthorizedAdmin =
+  caller.role === 'platform_admin' ||
+  caller.role === 'platform_support_admin';
 
 let platformSupportSession: Record<string, any> | null = null;
 
 if (isAuthorizedAdmin) {
-  await assertCallerIsActivePlatformAdmin(tx, verifiedAuth);
+  await assertCallerIsActivePlatformAdmin(tx, verifiedAuth, {
+    allowSupportAdminForBusinessId: input.businessId,
+  });
 
   if (
     typeof input.supportSessionId !== 'string' ||
@@ -4654,4 +4699,204 @@ export async function executeGrantPlatformAdminRole(
         : `Custom claim [role: platform_admin] revoked from ${cleanEmail}.`,
     };
   });
+}
+
+export interface ManagePlatformSupportAdminRequest {
+  action: 'create' | 'update_businesses' | 'set_status';
+  targetUserId?: string;
+  email?: string;
+  fullName?: string;
+  password?: string;
+  assignedBusinessIds?: string[];
+  status?: 'active' | 'suspended';
+}
+
+export interface ManagePlatformSupportAdminResponse {
+  success: boolean;
+  user: Record<string, any>;
+  message: string;
+}
+
+/**
+ * Super-Admin-only callable to create or update Platform Support Admins
+ * with per-business assignment scoping (`assignedBusinessIds`).
+ */
+export async function executeManagePlatformSupportAdmin(
+  dbDriver: ServerDatabaseDriver,
+  authDirectory: ServerAuthDirectory,
+  auth: CallableAuthContext | null | undefined,
+  input: ManagePlatformSupportAdminRequest
+): Promise<ManagePlatformSupportAdminResponse> {
+  const expectedDatabaseId = resolveCurrentEnvironment().databaseId;
+  if (dbDriver.databaseId !== expectedDatabaseId) {
+    throw new Error(
+      `DATABASE_CONFIG_MISMATCH: Expected "${expectedDatabaseId}", received "${dbDriver.databaseId}".`
+    );
+  }
+
+  const verifiedAuth = assertVerifiedAuthContext(auth);
+  if (!input || !input.action) {
+    throw new Error('INVALID_ARGUMENT: action is required.');
+  }
+
+  const cleanBusinessIds = Array.from(
+    new Set(
+      (input.assignedBusinessIds || [])
+        .map((id) => String(id || '').trim())
+        .filter((id) => isValidEntityId(id) && id !== 'PLATFORM')
+    )
+  ).slice(0, 100);
+
+  if (input.action === 'create') {
+    const cleanEmail = String(input.email || '').trim().toLowerCase();
+    const cleanName = String(input.fullName || '').trim().slice(0, 120);
+    const rawPassword = String(input.password || '');
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw new Error('INVALID_ARGUMENT: A valid email address is required.');
+    }
+    if (!cleanName) {
+      throw new Error('INVALID_ARGUMENT: Full name is required.');
+    }
+    if (rawPassword.length < 6) {
+      throw new Error('INVALID_ARGUMENT: Password must be at least 6 characters.');
+    }
+    if (isAuthorizedPlatformAdminEmail(cleanEmail)) {
+      throw new Error('INVALID_ARGUMENT: Cannot overwrite primary Super Admin account.');
+    }
+
+    // Verify caller is Full Super Admin first
+    await dbDriver.runTransaction(async (tx) => {
+      await assertCallerIsActivePlatformAdmin(tx, verifiedAuth);
+    });
+
+    // Ensure Auth account does not collide with an existing business user
+    const existingAuth = await authDirectory.getUserByEmail(cleanEmail);
+    let uid = existingAuth?.uid;
+    if (!uid) {
+      if (!authDirectory.createUser) {
+        throw new Error('AUTH_SERVICE_UNAVAILABLE: createUser is not configured.');
+      }
+      const created = await authDirectory.createUser({
+        email: cleanEmail,
+        password: rawPassword,
+        displayName: cleanName,
+        emailVerified: true,
+        disabled: false,
+      });
+      uid = created.uid;
+    } else if (authDirectory.updateUser) {
+      await authDirectory.updateUser(uid, {
+        password: rawPassword,
+        displayName: cleanName,
+        emailVerified: true,
+        disabled: false,
+      });
+    }
+
+    if (authDirectory.setCustomUserClaims) {
+      await authDirectory.setCustomUserClaims(uid, {
+        role: 'platform_support_admin',
+        assignedBusinessIds: cleanBusinessIds,
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    const username = cleanEmail.split('@')[0].slice(0, 40) || 'support';
+    const userDoc: Record<string, any> = {
+      id: uid,
+      businessId: 'PLATFORM',
+      username,
+      email: cleanEmail,
+      fullName: cleanName,
+      role: 'platform_support_admin',
+      roleLabel: 'Platform Support Admin',
+      assignedShopIds: [],
+      assignedBusinessIds: cleanBusinessIds,
+      permissions: [],
+      status: 'active',
+      schemaVersion: 6,
+      authUidLinked: true,
+      emailVerified: true,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    await dbDriver.runTransaction(async (tx) => {
+      await assertCallerIsActivePlatformAdmin(tx, verifiedAuth);
+      const existingProfile = await tx.getDoc(`users/${uid}`);
+      if (
+        existingProfile &&
+        existingProfile.role !== 'platform_support_admin'
+      ) {
+        throw new Error(
+          `FAILED_PRECONDITION: Email "${cleanEmail}" already belongs to role "${existingProfile.role}".`
+        );
+      }
+      tx.setDoc(`users/${uid}`, userDoc);
+    });
+
+    return {
+      success: true,
+      user: userDoc,
+      message: `Support Admin "${cleanName}" created and assigned to ${cleanBusinessIds.length} business(es).`,
+    };
+  }
+
+  // update_businesses or set_status
+  const targetUid = String(input.targetUserId || '').trim();
+  if (!isValidEntityId(targetUid)) {
+    throw new Error('INVALID_ARGUMENT: targetUserId is required.');
+  }
+
+  const updatedDoc = await dbDriver.runTransaction(async (tx) => {
+    await assertCallerIsActivePlatformAdmin(tx, verifiedAuth);
+    const existing = await tx.getDoc(`users/${targetUid}`);
+    if (!existing || existing.role !== 'platform_support_admin') {
+      throw new Error('NOT_FOUND: Support Admin account not found.');
+    }
+
+    const nextStatus =
+      input.action === 'set_status'
+        ? input.status === 'suspended'
+          ? 'suspended'
+          : 'active'
+        : String(existing.status || 'active');
+    const nextBusinessIds =
+      input.action === 'update_businesses'
+        ? cleanBusinessIds
+        : Array.isArray(existing.assignedBusinessIds)
+        ? existing.assignedBusinessIds
+        : [];
+
+    const nextDoc: Record<string, any> = {
+      ...existing,
+      status: nextStatus,
+      assignedBusinessIds: nextBusinessIds,
+      updatedAt: new Date().toISOString(),
+    };
+    tx.setDoc(`users/${targetUid}`, nextDoc);
+    return nextDoc;
+  });
+
+  if (authDirectory.updateUser) {
+    await authDirectory.updateUser(targetUid, {
+      disabled: updatedDoc.status === 'suspended',
+    });
+  }
+  if (authDirectory.setCustomUserClaims) {
+    await authDirectory.setCustomUserClaims(targetUid, {
+      role: 'platform_support_admin',
+      assignedBusinessIds: updatedDoc.assignedBusinessIds || [],
+    });
+  }
+
+  return {
+    success: true,
+    user: updatedDoc,
+    message:
+      input.action === 'set_status'
+        ? `Support Admin ${updatedDoc.fullName} is now ${updatedDoc.status}.`
+        : `Updated assigned businesses for ${updatedDoc.fullName} (${(updatedDoc.assignedBusinessIds || []).length} business(es)).`,
+  };
 }

@@ -49,6 +49,8 @@ import type {
   PlatformAdminSupportSessionResponse,
   GrantPlatformAdminRoleRequest,
   GrantPlatformAdminRoleResponse,
+  ManagePlatformSupportAdminRequest,
+  ManagePlatformSupportAdminResponse,
   SyncPlatformAdminClaimsResponse,
 } from '../functions/src/index';
 
@@ -474,6 +476,14 @@ export const callGrantPlatformAdminRole: HttpsCallable<
   functions,
   'grantPlatformAdminRole'
 );
+
+export const callManagePlatformSupportAdmin: HttpsCallable<
+  ManagePlatformSupportAdminRequest,
+  ManagePlatformSupportAdminResponse
+> = httpsCallable<
+  ManagePlatformSupportAdminRequest,
+  ManagePlatformSupportAdminResponse
+>(functions, 'managePlatformSupportAdmin');
 
 export {
   signInWithPopup,
