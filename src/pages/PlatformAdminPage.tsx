@@ -1973,53 +1973,81 @@ if (!deleteResult) {
               <div className="relative z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
                 <div>
                   <h2 className="text-xl font-bold text-white tracking-tight flex items-center space-x-2">
-                    <span>Global Platform Infrastructure</span>
-                    <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                      Database: {firestoreDatabaseId}
+                    <span>
+                      {isSuperAdmin
+                        ? 'Global Platform Infrastructure'
+                        : 'Assigned Support Workspace'}
                     </span>
+                    {isSuperAdmin && (
+                      <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                        Database: {firestoreDatabaseId}
+                      </span>
+                    )}
                   </h2>
                   <p className="text-xs text-slate-400 mt-1 max-w-2xl">
-                    Unified oversight across all commercial tenants. Full administrative access to inspect,
-                    monitor, adjust, and configure businesses, shops, inventories, and transactions.
+                    {isSuperAdmin
+                      ? 'Unified oversight across all commercial tenants. Full administrative access to inspect, monitor, adjust, and configure businesses, shops, inventories, and transactions.'
+                      : `Scoped access to your ${businesses.length} assigned business${businesses.length === 1 ? '' : 'es'}. Configure shops, products, staff, printers, and support operations.`}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    onClick={() => {
-                      setEditingBusiness(null);
-                      setShowOwnerPassword(false);
-                      setBusinessForm({
-                        name: '',
-                        legalName: '',
-                        businessType: 'Supermarket & Grocery Chain',
-                        registrationNumber: '',
-                        taxIdentificationNumber: '',
-                        ownerName: '',
-                        ownerEmail: '',
-                        ownerPassword: '',
-                        contactEmail: '',
-                        primaryPhone: '',
-                        headquartersAddress: '',
-                        currencyCode: 'NGN',
-                        currencySymbol: '₦',
-                        defaultTaxRatePercent: 7.5,
-                        status: 'active',
-                        notes: '',
-                      });
-                      setBusinessModalOpen(true);
-                    }}
-                    className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white shadow-md shadow-indigo-600/30 flex items-center space-x-1.5 transition"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Register New Business</span>
-                  </button>
-                  <button
-                    onClick={() => setActiveSection('sales')}
-                    className="px-3 py-2 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 flex items-center space-x-1.5 transition"
-                  >
-                    <BarChart3 className="w-4 h-4 text-cyan-400" />
-                    <span>Inspect Global Sales</span>
-                  </button>
+                  {isSuperAdmin ? (
+                    <>
+                      <button
+                        onClick={() => {
+                          setEditingBusiness(null);
+                          setShowOwnerPassword(false);
+                          setBusinessForm({
+                            name: '',
+                            legalName: '',
+                            businessType: 'Supermarket & Grocery Chain',
+                            registrationNumber: '',
+                            taxIdentificationNumber: '',
+                            ownerName: '',
+                            ownerEmail: '',
+                            ownerPassword: '',
+                            contactEmail: '',
+                            primaryPhone: '',
+                            headquartersAddress: '',
+                            currencyCode: 'NGN',
+                            currencySymbol: '₦',
+                            defaultTaxRatePercent: 7.5,
+                            status: 'active',
+                            notes: '',
+                          });
+                          setBusinessModalOpen(true);
+                        }}
+                        className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white shadow-md shadow-indigo-600/30 flex items-center space-x-1.5 transition"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>Register New Business</span>
+                      </button>
+                      <button
+                        onClick={() => setActiveSection('sales')}
+                        className="px-3 py-2 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 flex items-center space-x-1.5 transition"
+                      >
+                        <BarChart3 className="w-4 h-4 text-cyan-400" />
+                        <span>Inspect Global Sales</span>
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        onClick={() => setActiveSection('businesses')}
+                        className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white shadow-md shadow-indigo-600/30 flex items-center space-x-1.5 transition"
+                      >
+                        <Building2 className="w-4 h-4" />
+                        <span>View Assigned Businesses</span>
+                      </button>
+                      <button
+                        onClick={() => setActiveSection('workspace')}
+                        className="px-3 py-2 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 flex items-center space-x-1.5 transition"
+                      >
+                        <Briefcase className="w-4 h-4 text-cyan-400" />
+                        <span>Open Business Workspace</span>
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             </div>

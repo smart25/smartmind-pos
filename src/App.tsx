@@ -771,7 +771,7 @@ const handleStartSupportSession = async (
     throw new Error('Platform Admin Support Mode requires live Firebase authentication.');
   }
 
-  if (currentUser.role !== 'platform_admin') {
+  if (!isAnyPlatformAdmin(currentUser)) {
     throw new Error('Only an authenticated Platform Admin can start a support session.');
   }
 
@@ -5685,7 +5685,11 @@ useEffect(() => {
       currentUserEmail={liveResolution?.email || currentUser.email}
       currentUserRole={currentUser.role}
       businessName={
-        activeBusiness.id !== 'unassigned' ? activeBusiness.name : undefined
+        activeBusiness.id !== 'unassigned'
+          ? activeBusiness.name
+          : isAnyPlatformAdmin(currentUser)
+          ? 'Platform Support Console'
+          : undefined
       }
       storageAudit={storageAudit}
       liveErrorMessage={liveErrorMessage}
