@@ -1444,6 +1444,34 @@ const activeShop = useMemo(() => {
   }, [products, activeShop, activeBusiness.id]);
 
   // ---------------------------------------------------------------------------
+  // Option 3: Refined SmartMind Signature UI Theme (Light / Dark Switcher)
+  // ---------------------------------------------------------------------------
+  const [uiTheme, setUiTheme] = useState<'light' | 'dark'>(() => {
+    if (typeof window === 'undefined') return 'light';
+    try {
+      return window.localStorage.getItem('smartmind_ui_theme_v1') === 'dark'
+        ? 'dark'
+        : 'light';
+    } catch {
+      return 'light';
+    }
+  });
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.setAttribute('data-theme', uiTheme);
+    try {
+      window.localStorage.setItem('smartmind_ui_theme_v1', uiTheme);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [uiTheme]);
+
+  const handleToggleUiTheme = useCallback(() => {
+    setUiTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
+
+  // ---------------------------------------------------------------------------
   // Unified Shop Notifications (Expiry 30/14/7d + Low Stock / Out of Stock)
   // ---------------------------------------------------------------------------
   const [expiryTodayYmd, setExpiryTodayYmd] = useState<string>(() => getTodayYmd());
@@ -6120,7 +6148,7 @@ useEffect(() => {
   // STAGE 4: SHOP & BUSINESS WORKSPACE SHELL
   // =========================================================================
   return (
-    <div className="min-h-screen h-screen h-[100dvh] bg-slate-100 flex flex-col overflow-hidden">
+    <div className="smartmind-workspace-shell min-h-screen h-screen h-[100dvh] bg-slate-100 flex flex-col overflow-hidden transition-colors duration-200">
       {environmentBannerNode}
       {isPlatformSupportMode && activeSupportSession && (
         <div className="bg-amber-400 border-b border-amber-500 text-slate-950 px-4 py-2 flex items-center justify-between text-xs font-semibold shrink-0 shadow-sm z-30">
@@ -6194,6 +6222,8 @@ useEffect(() => {
             canAccessInventory={canUserAccessView(currentUser, 'inventory')}
             onOpenExpiringProducts={handleOpenExpiringProductsFromAlert}
             onOpenLowStockInventory={handleOpenLowStockInventoryFromAlert}
+            uiTheme={uiTheme}
+            onToggleUiTheme={handleToggleUiTheme}
           />
           {currentUser.role === 'business_owner' &&
             activeBusinessSubscription &&
@@ -6271,21 +6301,23 @@ useEffect(() => {
             )}
 
             {safeActiveView === 'product_transfer' && (
-              <ProductTransferPage
-                key={`transfers-${activeShop.id}`}
-                currentUser={currentUser}
-                activeShop={activeShop}
-                allShops={shops}
-                products={products}
-                transfers={transfers}
-                businessUsers={businessUsers}
-                categories={activeShopCategories}
-                dataMode={dataMode}
-                onInitiateTransfer={handleInitiateTransfer}
-                onConfirmTransfer={handleConfirmTransfer}
-                onRejectTransfer={handleRejectTransfer}
-                onCancelTransfer={handleCancelTransfer}
-              />
+              <div className="smartmind-transfer-surface">
+                <ProductTransferPage
+                  key={`transfers-${activeShop.id}`}
+                  currentUser={currentUser}
+                  activeShop={activeShop}
+                  allShops={shops}
+                  products={products}
+                  transfers={transfers}
+                  businessUsers={businessUsers}
+                  categories={activeShopCategories}
+                  dataMode={dataMode}
+                  onInitiateTransfer={handleInitiateTransfer}
+                  onConfirmTransfer={handleConfirmTransfer}
+                  onRejectTransfer={handleRejectTransfer}
+                  onCancelTransfer={handleCancelTransfer}
+                />
+              </div>
             )}
 
             {safeActiveView === 'expiring_products' && (

@@ -20,3 +20,176 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+/* ==========================================================================
+   SmartMind Signature Polish — Subtle Scrollbars & Smooth Elevation
+   ========================================================================== */
+.smartmind-workspace-shell ::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+.smartmind-workspace-shell ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.smartmind-workspace-shell ::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 9999px;
+}
+
+.smartmind-workspace-shell ::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.55);
+}
+
+/* ==========================================================================
+   Option 3: 1-Click Dark Mode Support inside Workspace Shell
+   ========================================================================== */
+html[data-theme="dark"] .smartmind-workspace-shell {
+  background-color: #0b1120 !important;
+  color: #f1f5f9 !important;
+}
+
+html[data-theme="dark"] .smartmind-workspace-shell header {
+  background-color: #0f172a !important;
+  border-color: #1e293b !important;
+}
+
+html[data-theme="dark"] .smartmind-workspace-shell .bg-white {
+  background-color: #111827 !important;
+}
+
+html[data-theme="dark"] .smartmind-workspace-shell .bg-slate-50,
+html[data-theme="dark"] .smartmind-workspace-shell .bg-slate-50\/80,
+html[data-theme="dark"] .smartmind-workspace-shell .bg-slate-50\/75,
+html[data-theme="dark"] .smartmind-workspace-shell .bg-slate-50\/70,
+html[data-theme="dark"] .smartmind-workspace-shell .bg-slate-50\/60,
+html[data-theme="dark"] .smartmind-workspace-shell .bg-slate-50\/50 {
+  background-color: #0f172a !important;
+}
+
+html[data-theme="dark"] .smartmind-workspace-shell .bg-slate-100,
+html[data-theme="dark"] .smartmind-workspace-shell .bg-slate-100\/80 {
+  background-color: #1e293b !important;
+}
+
+html[data-theme="dark"] .smartmind-workspace-shell .border-slate-100,
+html[data-theme="dark"] .smartmind-workspace-shell .border-slate-200,
+html[data-theme="dark"] .smartmind-workspace-shell .border-slate-300 {
+  border-color: #1e293b !important;
+}
+
+html[data-theme="dark"] .smartmind-workspace-shell .divide-slate-100 > :not(:last-child),
+html[data-theme="dark"] .smartmind-workspace-shell .divide-slate-200 > :not(:last-child) {
+  border-color: #1e293b !important;
+}
+
+html[data-theme="dark"] .smartmind-workspace-shell .text-slate-900,
+html[data-theme="dark"] .smartmind-workspace-shell .text-slate-950 {
+  color: #f8fafc !important;
+}
+
+html[data-theme="dark"] .smartmind-workspace-shell .text-slate-800 {
+  color: #e2e8f0 !important;
+}
+
+html[data-theme="dark"] .smartmind-workspace-shell .text-slate-700,
+html[data-theme="dark"] .smartmind-workspace-shell .text-slate-600 {
+  color: #cbd5e1 !important;
+}
+
+html[data-theme="dark"] .smartmind-workspace-shell .text-slate-500,
+html[data-theme="dark"] .smartmind-workspace-shell .text-slate-400 {
+  color: #94a3b8 !important;
+}
+
+html[data-theme="dark"] .smartmind-workspace-shell input:not([type="checkbox"]):not([type="radio"]),
+html[data-theme="dark"] .smartmind-workspace-shell select,
+html[data-theme="dark"] .smartmind-workspace-shell textarea {
+  background-color: #0f172a !important;
+  border-color: #334155 !important;
+  color: #f1f5f9 !important;
+}
+
+html[data-theme="dark"] .smartmind-workspace-shell .hover\:bg-slate-50:hover,
+html[data-theme="dark"] .smartmind-workspace-shell .hover\:bg-slate-100:hover,
+html[data-theme="dark"] .smartmind-workspace-shell .hover\:bg-white:hover {
+  background-color: #1e293b !important;
+}
+
+/* Soft tinted alert/status surfaces in dark mode */
+html[data-theme="dark"] .smartmind-workspace-shell .bg-emerald-50,
+html[data-theme="dark"] .smartmind-workspace-shell .bg-emerald-50\/70,
+html[data-theme="dark"] .smartmind-workspace-shell .bg-emerald-50\/40 {
+  background-color: rgba(16, 185, 129, 0.14) !important;
+}
+
+html[data-theme="dark"] .smartmind-workspace-shell .text-emerald-900,
+html[data-theme="dark"] .smartmind-workspace-shell .text-emerald-800,
+html[data-theme="dark"] .smartmind-workspace-shell .text-emerald-700 {
+  color: #6ee7b7 !important;
+}
+
+html[data-theme="dark"] .smartmind-workspace-shell .bg-amber-50,
+html[data-theme="dark"] .smartmind-workspace-shell .bg-amber-50\/45 {
+  background-color: rgba(245, 158, 11, 0.14) !important;
+}
+
+html[data-theme="dark"] .smartmind-workspace-shell .text-amber-950,
+html[data-theme="dark"] .smartmind-workspace-shell .text-amber-900,
+html[data-theme="dark"] .smartmind-workspace-shell .text-amber-800 {
+  color: #fcd34d !important;
+}
+
+html[data-theme="dark"] .smartmind-workspace-shell .bg-rose-50,
+html[data-theme="dark"] .smartmind-workspace-shell .bg-rose-50\/70,
+html[data-theme="dark"] .smartmind-workspace-shell .bg-rose-50\/35 {
+  background-color: rgba(244, 63, 94, 0.15) !important;
+}
+
+html[data-theme="dark"] .smartmind-workspace-shell .text-rose-950,
+html[data-theme="dark"] .smartmind-workspace-shell .text-rose-900,
+html[data-theme="dark"] .smartmind-workspace-shell .text-rose-800,
+html[data-theme="dark"] .smartmind-workspace-shell .text-rose-700 {
+  color: #fda4af !important;
+}
+
+html[data-theme="dark"] .smartmind-workspace-shell .bg-sky-50,
+html[data-theme="dark"] .smartmind-workspace-shell .bg-indigo-50 {
+  background-color: rgba(56, 189, 248, 0.14) !important;
+}
+
+html[data-theme="dark"] .smartmind-workspace-shell .text-sky-800,
+html[data-theme="dark"] .smartmind-workspace-shell .text-indigo-800,
+html[data-theme="dark"] .smartmind-workspace-shell .text-indigo-700 {
+  color: #93c5fd !important;
+}
+
+/* Unify Product Transfer dark surface when Light Mode is active */
+html:not([data-theme="dark"]) .smartmind-transfer-surface .bg-slate-950,
+html:not([data-theme="dark"]) .smartmind-transfer-surface .bg-slate-900 {
+  background-color: #ffffff !important;
+}
+
+html:not([data-theme="dark"]) .smartmind-transfer-surface .bg-slate-900\/50 {
+  background-color: #f8fafc !important;
+}
+
+html:not([data-theme="dark"]) .smartmind-transfer-surface .border-slate-800,
+html:not([data-theme="dark"]) .smartmind-transfer-surface .border-slate-700 {
+  border-color: #e2e8f0 !important;
+}
+
+html:not([data-theme="dark"]) .smartmind-transfer-surface .text-white {
+  color: #0f172a !important;
+}
+
+html:not([data-theme="dark"]) .smartmind-transfer-surface .text-slate-300,
+html:not([data-theme="dark"]) .smartmind-transfer-surface .text-slate-400 {
+  color: #475569 !important;
+}
+
+html:not([data-theme="dark"]) .smartmind-transfer-surface .bg-emerald-600.text-white,
+html:not([data-theme="dark"]) .smartmind-transfer-surface .bg-emerald-600 span {
+  color: #ffffff !important;
+}
