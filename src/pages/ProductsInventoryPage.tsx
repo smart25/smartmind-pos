@@ -46,6 +46,8 @@ import {
   InventoryCsvParseResult,
   parseInventoryCsvString,
 } from '../utils/inventoryCsvHelper';
+import { downloadInventoryAuditCsv } from '../utils/csvGenerator';
+import { downloadInventoryAuditPdf } from '../utils/pdfGenerator';
 import {
   Business,
   Product,
@@ -1538,6 +1540,46 @@ export const ProductsInventoryPage: React.FC<ProductsInventoryPageProps> = ({
               <span>Merge Duplicates ({duplicateGroups.length})</span>
             </button>
           )}
+          <button
+            type="button"
+            onClick={() =>
+              downloadInventoryAuditCsv({
+                products: filteredProducts,
+                shop,
+              })
+            }
+            className="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap min-h-[40px]"
+            title="Export current shop inventory list (CSV/Excel) for stock audit"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+            <span className="hidden sm:inline">Export Inventory CSV</span>
+            <span className="sm:hidden">Export CSV</span>
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              void downloadInventoryAuditPdf({
+                products: filteredProducts,
+                business,
+                shop,
+                generatedBy: currentUser?.fullName || 'Staff',
+                filterLabel:
+                  selectedCategoryId !== 'all'
+                    ? shopCategories.find((c) => c.id === selectedCategoryId)?.name ||
+                      'Filtered Category'
+                    : searchQuery.trim()
+                    ? `Search: "${searchQuery.trim()}"`
+                    : 'All Active Products',
+                symbol: business.currencySymbol,
+              })
+            }
+            className="px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap min-h-[40px]"
+            title="Download printable PDF Inventory Audit Sheet with Physical Count column"
+          >
+            <Download className="w-4 h-4" />
+            <span className="hidden sm:inline">Audit PDF</span>
+            <span className="sm:hidden">PDF</span>
+          </button>
           <button
             type="button"
             onClick={() => downloadInventoryCsvTemplate()}

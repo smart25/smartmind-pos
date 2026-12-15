@@ -765,3 +765,126 @@ export function downloadCustomerStatementCsv(
   URL.revokeObjectURL(url);
 }
 
+/**
+ * Generates an auditor-ready CSV string of current shop inventory with
+ * Cost/Retail valuations, Stock Status, Expiry Date, and blank Physical Count / Variance columns.
+ */
+export function generateInventoryAuditCsvString(options: {
+  products: Product[];
+}): string {
+  const sorted = [...options.products]
+    .filter((p) => p.isActive !== false)
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  const headers = [
+    '#',
+    'SKU',
+    'Barcode',
+    'Product Name',
+    'Category',
+    'Unit',
+    'Current Stock Qty',
+    'Reorder Level',
+    'Stock Status',
+    'Cost Price',
+    'Selling Price',
+    'Total Cost Value',
+    'Total Retail Value',
+    'Expiry Date',
+    'Physical Count',
+    'Variance',
+  ];
+
+  let totalUnits = 0;
+  let totalCostVal = 0;
+  let totalRetailVal = 0;
+
+  const rows = sorted.map((p, idx) => {
+    const qty = p.stockQuantity ?? 0;
+    const cost = p.costPrice ?? 0;
+    const sell = p.sellingPrice ?? 0;
+    const costValue = Math.round(qty * cost * 100) / 100;
+    const retailValue = Math.round(qty * sell * 100) / 100;
+
+    totalUnits += qty;
+    totalCostVal = Math.round((totalCostVal + costValue) * 100) / 100;
+    totalRetailVal = Math.round((totalRetailVal + retailValue) * 100) / 100;
+
+    const status =
+      qty <= 0
+        ? 'Out of Stock'
+        : qty <= (p.reorderLevel ?? 0)
+        ? 'Low Stock'
+        : 'In Stock';
+
+    return [
+      idx + 1,
+      p.sku || '',
+      p.barcode || '',
+      p.name,
+      p.categoryName || 'General',
+      p.unit || 'Unit',
+      qty,
+      p.reorderLevel ?? 0,
+      status,
+      cost.toFixed(2),
+      sell.toFixed(2),
+      costValue.toFixed(2),
+      retailValue.toFixed(2),
+      p.hasExpiry && p.expiryDate ? p.expiryDate : '',
+      '',
+      '',
+    ]
+      .map(escapeCsvCell)
+      .join(',');
+  });
+
+  const totalRow = [
+    'TOTAL',
+    '',
+    '',
+    `${sorted.length} Products`,
+    '',
+    '',
+    totalUnits,
+    '',
+    '',
+    '',
+    '',
+    totalCostVal.toFixed(2),
+    totalRetailVal.toFixed(2),
+    '',
+    '',
+    '',
+  ]
+    .map(escapeCsvCell)
+    .join(',');
+
+  return '\uFEFF' + [headers.map(escapeCsvCell).join(','), ...rows, totalRow].join('\r\n');
+}
+
+export function downloadInventoryAuditCsv(options: {
+  products: Product[];
+  shop: Shop;
+  fileName?: string;
+}): void {
+  const csvContent = generateInventoryAuditCsvString({
+    products: options.products,
+  });
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  const safeShop = options.shop.code.replace(/[^a-zA-Z0-9]/g, '_');
+  const safeDate = new Date().toISOString().slice(0, 10);
+  link.setAttribute('href', url);
+  link.setAttribute(
+    'download',
+    options.fileName || `Inventory_Audit_${safeShop}_${safeDate}.csv`
+  );
+  link.style.visibility = 'hidden';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+

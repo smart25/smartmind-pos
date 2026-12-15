@@ -39,10 +39,14 @@ import {
   SalesDateRangePreset,
 } from '../utils/posCalculations';
 import {
+  downloadInventoryAuditPdf,
   downloadSalesSummaryPdf,
   formatPaymentMethodLabel,
 } from '../utils/pdfGenerator';
-import { downloadSalesSummaryCsv } from '../utils/csvGenerator';
+import {
+  downloadInventoryAuditCsv,
+  downloadSalesSummaryCsv,
+} from '../utils/csvGenerator';
 
 interface ReportsPageProps {
   business: Business;
@@ -1504,6 +1508,54 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       {/* 4. INVENTORY SUMMARIES */}
       {reportTab === 'inventory_summary' && (
         <div className="space-y-6">
+          <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-display font-bold text-slate-900">
+                Auditor Stock Snapshot — {activeShop.name} ({activeShop.code})
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Download current live inventory quantities, cost &amp; retail valuations, expiry dates, and physical count audit columns.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  downloadInventoryAuditCsv({
+                    products: allProducts.filter(
+                      (p) =>
+                        p.shopId === activeShop.id && p.businessId === business.id
+                    ),
+                    shop: activeShop,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-xs font-semibold cursor-pointer"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+                <span>Export Inventory CSV</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void downloadInventoryAuditPdf({
+                    products: allProducts.filter(
+                      (p) =>
+                        p.shopId === activeShop.id && p.businessId === business.id
+                    ),
+                    business,
+                    shop: activeShop,
+                    generatedBy: currentUser.fullName,
+                    symbol,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+              >
+                <FileDown className="w-4 h-4" />
+                <span>Download Audit PDF</span>
+              </button>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white rounded-xl border border-slate-200 p-5">
               <p className="text-xs text-slate-500">
