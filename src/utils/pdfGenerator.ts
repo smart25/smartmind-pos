@@ -1221,8 +1221,7 @@ export async function downloadSalesSummaryPdf({
         ]),
         foot: [
           [
-            'Total',
-            `${sales.length} receipts`,
+            { content: `TOTAL (${sales.length} receipts)`, colSpan: 2, styles: { halign: 'left' } },
             '',
             '',
             '',
@@ -1320,8 +1319,7 @@ export async function downloadSalesSummaryPdf({
         ]),
         foot: [
           [
-            'Total',
-            '',
+            { content: 'TOTAL', colSpan: 2, styles: { halign: 'left' } },
             '',
             '',
             totalQuantitySold.toLocaleString('en-US'),
@@ -1664,8 +1662,7 @@ export async function downloadSuppliersReportPdf({
       }),
       foot: [
         [
-          'Total',
-          `${suppliers.length} Supplier${suppliers.length === 1 ? '' : 's'}`,
+          { content: `TOTAL (${suppliers.length} Supplier${suppliers.length === 1 ? '' : 's'})`, colSpan: 2, styles: { halign: 'left' } },
           '',
           totalSupplyBatches.toLocaleString('en-US'),
           formatPdfCurrency(totalSupplyAmount, symbol),
@@ -1771,8 +1768,7 @@ export async function downloadSuppliersReportPdf({
       ]),
       foot: [
         [
-          'Total',
-          '',
+          { content: 'TOTAL', colSpan: 2, styles: { halign: 'left' } },
           '',
           `${itemizedRows.length} Product Line${itemizedRows.length === 1 ? '' : 's'}`,
           '',
@@ -2223,8 +2219,7 @@ export async function downloadDebtBookReportPdf({
       body: bodyRows,
       foot: [
         [
-          'Total',
-          `${custTxs.length} Transactions`,
+          { content: `TOTAL (${custTxs.length} Transactions)`, colSpan: 2, styles: { halign: 'left' } },
           '',
           '',
           formatPdfCurrency(selectedCustomer.totalCredit, symbol),
@@ -2325,8 +2320,7 @@ export async function downloadDebtBookReportPdf({
       body: bodyRows,
       foot: [
         [
-          'Total',
-          `${customers.length} Customers`,
+          { content: `TOTAL (${customers.length} Customers)`, colSpan: 2, styles: { halign: 'left' } },
           '',
           '',
           formatPdfCurrency(totalCredit, symbol),
@@ -2417,19 +2411,19 @@ export async function downloadDebtBookReportPdf({
       body: bodyRows,
       foot: [
         [
-          'Total',
-          `${transactions.length} Records`,
+          { content: `TOTAL (${transactions.length} Records)`, colSpan: 2, styles: { halign: 'left' } },
           '',
           '',
           '',
           '',
-          `Credit: ${formatPdfCurrency(
-            totalCreditAmount,
-            symbol
-          )} | Deposit: ${formatPdfCurrency(totalDepositAmount, symbol)}`,
-          '',
-          '',
-          '',
+          {
+            content: `Credit: ${formatPdfCurrency(
+              totalCreditAmount,
+              symbol
+            )} | Deposit: ${formatPdfCurrency(totalDepositAmount, symbol)}`,
+            colSpan: 4,
+            styles: { halign: 'right' },
+          },
         ],
       ],
       theme: 'grid',
@@ -2629,8 +2623,7 @@ export async function downloadInventoryAuditPdf(options: {
     ]],
     body: tableRows,
     foot: [[
-      'TOTAL',
-      '',
+      { content: 'TOTAL', colSpan: 2, styles: { halign: 'left' } },
       `${sorted.length} Products`,
       '',
       totalUnits.toLocaleString('en-US'),
