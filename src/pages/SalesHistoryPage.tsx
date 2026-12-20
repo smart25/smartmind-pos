@@ -1161,7 +1161,7 @@ export const SalesHistoryPage: React.FC<SalesHistoryPageProps> = ({
                 <h3 className="text-xs font-semibold text-slate-700 mb-2">
                   Receipt Line Items ({selectedSale.items.length})
                 </h3>
-                <div className="border border-slate-200 rounded-lg overflow-hidden">
+                <div className="border border-slate-200 rounded-lg overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-slate-500">
@@ -1395,6 +1395,7 @@ export const SalesHistoryPage: React.FC<SalesHistoryPageProps> = ({
                     </div>
                   </div>
 
+                  <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-[11px]">
                     <thead>
                       <tr className="border-b border-slate-200 text-slate-500">
@@ -1421,6 +1422,7 @@ export const SalesHistoryPage: React.FC<SalesHistoryPageProps> = ({
                       ))}
                     </tbody>
                   </table>
+                  </div>
 
                   <div className="border-t border-slate-200 pt-3 flex justify-between items-end">
                     <span className="text-[10px] text-slate-500">

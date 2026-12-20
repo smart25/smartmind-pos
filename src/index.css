@@ -193,3 +193,12 @@ html:not([data-theme="dark"]) .smartmind-transfer-surface .bg-emerald-600.text-w
 html:not([data-theme="dark"]) .smartmind-transfer-surface .bg-emerald-600 span {
   color: #ffffff !important;
 }
+
+/* Mobile-responsive modal safety net */
+@media (max-width: 767px) {
+  .fixed.inset-0 > div:not(aside):not(.fixed):not(.inset-0) {
+    max-height: 92dvh;
+    overflow-y: auto;
+    max-width: calc(100vw - 1.5rem);
+  }
+}

@@ -422,7 +422,7 @@ export const DataEnvironmentBanner: React.FC<DataEnvironmentBannerProps> = ({
                     </span>
                   </div>
                 ) : (
-                  <div className="border border-slate-200 rounded-lg overflow-hidden">
+                  <div className="border border-slate-200 rounded-lg overflow-x-auto">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
@@ -573,7 +573,7 @@ export const DataEnvironmentBanner: React.FC<DataEnvironmentBannerProps> = ({
                     <strong>Quarantine &amp; Evidence Preservation Policy:</strong> These records originated during pre-Firebase local testing under non-existent tenant <code className="font-mono">biz-0003-u42w</code> / <code className="font-mono">shop-0005-9i6p</code>. They are permanently blocked from automatic and manual Cloud Firestore synchronization, while 100% of their original sale payloads, receipt numbers, timestamps, amounts, and local records remain preserved locally. Destructive one-click deletion is intentionally disabled.
                   </div>
 
-                  <div className="border border-amber-200 rounded-lg overflow-hidden">
+                  <div className="border border-amber-200 rounded-lg overflow-x-auto">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="bg-amber-50/80 border-b border-amber-200 text-amber-950">
@@ -824,7 +824,7 @@ export const DataEnvironmentBanner: React.FC<DataEnvironmentBannerProps> = ({
               <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
                 Exact Target Records to Be Purged (4 Items)
               </h4>
-              <div className="border border-slate-200 rounded-lg overflow-hidden text-xs">
+              <div className="border border-slate-200 rounded-lg overflow-x-auto text-xs">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="bg-slate-100/80 text-slate-600 border-b border-slate-200 text-[11px]">

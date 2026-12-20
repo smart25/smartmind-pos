@@ -3647,6 +3647,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     </div>
                   </div>
 
+                  <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-[11px]">
                     <thead>
                       <tr className="border-b border-slate-200 text-slate-500">
@@ -3683,6 +3684,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                       </tr>
                     </tbody>
                   </table>
+                  </div>
 
                   <div className="border-t border-slate-200 pt-3 flex justify-between items-end">
                     <div className="text-[10px] text-slate-500 space-y-1">

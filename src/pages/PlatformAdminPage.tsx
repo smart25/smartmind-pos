@@ -2915,7 +2915,7 @@ if (!deleteResult) {
                   </h3>
                 </div>
 
-                <div className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden">
+                <div className="bg-slate-950 border border-slate-800 rounded-xl overflow-x-auto">
                   <table className="w-full text-left text-xs text-slate-300">
                     <thead className="bg-slate-900 text-slate-400 font-semibold border-b border-slate-800 uppercase text-[11px]">
                       <tr>
@@ -3012,7 +3012,7 @@ if (!deleteResult) {
                   </h3>
                 </div>
 
-                <div className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden">
+                <div className="bg-slate-950 border border-slate-800 rounded-xl overflow-x-auto">
                   <table className="w-full text-left text-xs text-slate-300">
                     <thead className="bg-slate-900 text-slate-400 font-semibold border-b border-slate-800 uppercase text-[11px]">
                       <tr>
@@ -3297,7 +3297,7 @@ if (!deleteResult) {
                   </button>
                 </div>
 
-                <div className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden">
+                <div className="bg-slate-950 border border-slate-800 rounded-xl overflow-x-auto">
                   <table className="w-full text-left text-xs text-slate-300">
                     <thead className="bg-slate-900 text-slate-400 font-semibold border-b border-slate-800 uppercase text-[11px]">
                       <tr>
@@ -4707,7 +4707,113 @@ if (!deleteResult) {
               </div>
             </div>
 
-            <div className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden shadow-sm">
+            {/* Mobile Card Layout (< md) */}
+            <div className="md:hidden space-y-3">
+              {localSubscriptions.map((sub) => {
+                const evalAccess = evaluateSubscriptionAccess(sub);
+                const bizShopCount = shops.filter(
+                  (s) => s.businessId === sub.businessId
+                ).length;
+                const bizUserCount = users.filter(
+                  (u) => u.businessId === sub.businessId && u.status === 'active'
+                ).length;
+
+                return (
+                  <div
+                    key={sub.businessId}
+                    className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3 text-xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold text-white text-sm truncate">
+                          {sub.businessName}
+                        </div>
+                        <div className="text-[10px] text-slate-500 font-mono truncate">
+                          ID: {sub.businessId}
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase shrink-0 ${
+                          evalAccess.effectiveStatus === 'active'
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : evalAccess.effectiveStatus === 'trial'
+                            ? 'bg-blue-500/20 text-blue-300'
+                            : evalAccess.effectiveStatus === 'expiring_soon' ||
+                              evalAccess.effectiveStatus === 'grace_period'
+                            ? 'bg-amber-500/20 text-amber-300'
+                            : 'bg-rose-500/20 text-rose-300'
+                        }`}
+                      >
+                        {evalAccess.effectiveStatus.replace('_', ' ')}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5 bg-slate-900/70 rounded-lg p-3 border border-slate-800/80">
+                      <div>
+                        <span className="text-[10px] text-slate-400 block">Plan Tier</span>
+                        <span className="inline-block mt-0.5 px-2 py-0.5 rounded font-semibold text-[11px] bg-indigo-950/60 text-indigo-300 border border-indigo-800/50 uppercase">
+                          {sub.tier}
+                        </span>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-[10px] text-slate-400 block">Billing Fee</span>
+                        <span className="font-bold text-emerald-400 block mt-0.5">
+                          {sub.billingCycle === 'trial'
+                            ? '₦0 (Trial)'
+                            : `₦${(sub.cycleFeeNaira ?? sub.monthlyFeeNaira).toLocaleString()}${formatBillingCycleShort(sub.billingCycle || 'quarterly')}`}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-400 block">Quota Usage</span>
+                        <span className="text-slate-200 font-medium">
+                          {bizShopCount}/{sub.maxShops} shops · {bizUserCount}/{sub.maxUsers} staff
+                        </span>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-[10px] text-slate-400 block">Renewal / Grace</span>
+                        <span className="text-slate-200 font-mono">
+                          {sub.renewalDate}
+                        </span>
+                        <span className="text-[10px] text-slate-500 block">
+                          {sub.graceExtensionUntil
+                            ? `Ext: ${sub.graceExtensionUntil}`
+                            : `${sub.gracePeriodDays}d grace`}
+                        </span>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingSubscription(sub);
+                        setSubscriptionForm({
+                          tier: sub.tier,
+                          billingCycle: sub.billingCycle || 'quarterly',
+                          status: sub.status,
+                          maxShops: sub.maxShops,
+                          maxUsers: sub.maxUsers,
+                          cycleFeeNaira:
+                            sub.cycleFeeNaira ?? sub.monthlyFeeNaira,
+                          monthlyFeeNaira: sub.monthlyFeeNaira,
+                          renewalDate: sub.renewalDate,
+                          gracePeriodDays: sub.gracePeriodDays,
+                          graceExtensionUntil: sub.graceExtensionUntil || '',
+                          lastPaymentRef: sub.lastPaymentRef || '',
+                          notes: sub.notes || '',
+                        });
+                        setSubscriptionModalOpen(true);
+                      }}
+                      className="w-full py-2 text-xs font-semibold rounded-lg bg-indigo-600/30 hover:bg-indigo-600/60 text-indigo-200 border border-indigo-500/40 cursor-pointer"
+                    >
+                      Manage Tier
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Table Layout (>= md) */}
+            <div className="hidden md:block bg-slate-950 border border-slate-800 rounded-xl overflow-x-auto shadow-sm">
               <table className="w-full text-left text-xs text-slate-300">
                 <thead className="bg-slate-900 text-slate-400 font-semibold border-b border-slate-800 uppercase text-[11px]">
                   <tr>
@@ -6939,7 +7045,7 @@ if (!deleteResult) {
       {/* ========================================================= */}
       {subscriptionModalOpen && editingSubscription && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl text-xs">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 space-y-4 shadow-2xl text-xs">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <h3 className="text-base font-bold text-white flex items-center space-x-2">
                 <CreditCard className="w-5 h-5 text-indigo-400" />

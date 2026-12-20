@@ -1870,7 +1870,7 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
               </div>
 
               {/* Line Items Table */}
-              <div className="border border-slate-200 rounded-lg overflow-hidden">
+              <div className="border border-slate-200 rounded-lg overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="bg-slate-100 border-b border-slate-200 text-[10px] uppercase font-bold text-slate-600">

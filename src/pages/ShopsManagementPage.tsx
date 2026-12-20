@@ -862,7 +862,7 @@ export const ShopsManagementPage: React.FC<ShopsManagementPageProps> = ({
                     {getAssignedStaffForShop(inspectedShop.id).length})
                   </span>
                 </h3>
-                <div className="border border-slate-200 rounded-xl overflow-hidden">
+                <div className="border border-slate-200 rounded-xl overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-slate-500">
