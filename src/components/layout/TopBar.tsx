@@ -255,27 +255,6 @@ export const TopBar: React.FC<TopBarProps> = ({
           shopName={activeShop.name}
         />
 
-        {/* 1-Click Light / Dark Workspace Theme Switcher */}
-        {onToggleUiTheme && (
-          <button
-            type="button"
-            onClick={onToggleUiTheme}
-            aria-label={
-              uiTheme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'
-            }
-            title={
-              uiTheme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'
-            }
-            className="p-2 rounded-lg border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
-          >
-            {uiTheme === 'dark' ? (
-              <Sun className="w-4 h-4 text-amber-400" />
-            ) : (
-              <Moon className="w-4 h-4" />
-            )}
-          </button>
-        )}
-
         {/* Unified Shop Stock & Expiry Notification Bell */}
         <ExpiryNotificationBell
           alerts={expiryAlerts}

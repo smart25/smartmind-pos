@@ -210,11 +210,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   }, [validSales, todayYmd]);
 
   const recentSales = useMemo(() => {
-    const source = periodSales.length > 0 ? periodSales : validSales;
-    return [...source]
+    return validSales
+      .filter((s) => (s.createdAt || '').slice(0, 10) === todayYmd)
       .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
-      .slice(0, 6);
-  }, [periodSales, validSales]);
+      .slice(0, 8);
+  }, [validSales, todayYmd]);
 
   // SVG Chart Geometry
   const chartWidth = 640;
@@ -624,7 +624,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                   Recent Transactions
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Latest receipts recorded at {shop.name}
+                  Today&apos;s sales ({todayYmd}) at {shop.name}
                 </p>
               </div>
               {canAccess('sales') && (
@@ -642,7 +642,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             {recentSales.length === 0 ? (
               <div className="p-8 text-center">
                 <p className="text-sm font-medium text-slate-700">
-                  No sales recorded yet for this period.
+                  No sales recorded today yet.
                 </p>
                 {canAccess('pos') && (
                   <button
@@ -666,7 +666,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                         <th className="py-2.5 px-3 font-semibold text-right">Items</th>
                         <th className="py-2.5 px-3 font-semibold text-right">Amount</th>
                         <th className="py-2.5 px-3 font-semibold">Status</th>
-                        <th className="py-2.5 px-4 font-semibold text-right">Time</th>
+                        <th className="py-2.5 px-4 font-semibold text-right">Date &amp; Time</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-xs">
@@ -705,9 +705,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                               </span>
                             </td>
                             <td className="py-3 px-4 text-right tabular-nums text-slate-500 whitespace-nowrap">
-                              {sale.createdAt.includes(' ')
-                                ? sale.createdAt.split(' ').slice(1).join(' ')
-                                : sale.createdAt}
+                              {sale.createdAt}
                             </td>
                           </tr>
                         );
@@ -744,9 +742,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                           </span>
                         </span>
                         <span className="tabular-nums">
-                          {sale.createdAt.includes(' ')
-                            ? sale.createdAt.split(' ').slice(1).join(' ')
-                            : sale.createdAt}
+                          {sale.createdAt}
                         </span>
                       </div>
                     </button>
