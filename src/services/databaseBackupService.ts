@@ -68,8 +68,14 @@ export class DatabaseBackupService {
    * Generates a sanitized JSON export of the entire local database.
    * Excludes any password hashes or sensitive authorization tokens.
    */
-  async exportBackup(appVersion = '1.0.0-phase5'): Promise<DatabaseBackupPayload> {
-    const businesses = await this.adapter.getAllBusinesses();
+  async exportBackup(
+    appVersion = '1.0.34',
+    options?: { businessId?: string }
+  ): Promise<DatabaseBackupPayload> {
+    const allBusinesses = await this.adapter.getAllBusinesses();
+    const businesses = options?.businessId
+      ? allBusinesses.filter((b) => b.id === options.businessId)
+      : allBusinesses;
     const allShops: DbShop[] = [];
     const allUsers: DbUser[] = [];
     const allCategories: DbCategory[] = [];
@@ -119,8 +125,15 @@ export class DatabaseBackupService {
       allAuditEvents.push(...audit);
     }
 
-    // Retrieve pending sync queue
-    const syncQueue = await this.adapter.getPendingSyncQueue();
+    // Retrieve pending sync queue (scoped to businessId when specified)
+    const rawSyncQueue = await this.adapter.getPendingSyncQueue();
+    const syncQueue = options?.businessId
+      ? rawSyncQueue.filter(
+          (entry) =>
+            !('business_id' in entry) ||
+            (entry as { business_id?: string }).business_id === options.businessId
+        )
+      : rawSyncQueue;
 
     // Sanitize users: strip passwords/tokens
     const sanitizedUsers = allUsers.map((u) => {
@@ -169,8 +182,11 @@ export class DatabaseBackupService {
   /**
    * Restores data from a validated backup payload into the database adapter.
    */
-  async restoreBackup(backup: DatabaseBackupPayload): Promise<{ success: boolean; message: string }> {
-    if (!backup || backup.format !== 'smartmind_pos_backup') {
+  async restoreBackup(
+    backup: DatabaseBackupPayload,
+    options?: { expectedBusinessId?: string }
+  ): Promise<{ success: boolean; message: string }> {
+    if (!backup || backup.format !== 'smartmind_pos_backup' || !backup.data) {
       throw new Error('Invalid backup file format.');
     }
     if (backup.schemaVersion > CURRENT_SCHEMA_VERSION) {
@@ -180,6 +196,17 @@ export class DatabaseBackupService {
     }
 
     const { businesses, shops, categories, products, sales, saleItems } = backup.data;
+
+    if (
+      options?.expectedBusinessId &&
+      Array.isArray(businesses) &&
+      businesses.length > 0 &&
+      !businesses.some((b) => b.id === options.expectedBusinessId)
+    ) {
+      throw new Error(
+        'This backup file belongs to a different business account and cannot be restored here.'
+      );
+    }
 
     // Restore businesses
     for (const b of businesses || []) {

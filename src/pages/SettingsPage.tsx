@@ -8,6 +8,7 @@ import {
   RefreshCw,
   CheckCircle2,
   Database,
+  Upload,
   Banknote,
   RotateCcw,
   Key,
@@ -3008,46 +3009,46 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </div>
           )}
 
-          {/* 5. TERMINAL & LOCAL DATABASE SETTINGS */}
+          {/* 5. TERMINAL & DATA BACKUP SETTINGS */}
           {activeTab === 'terminal' && (
             <div className="space-y-4 text-xs">
               <div className="border-b border-slate-100 pb-4">
                 <h2 className="text-base font-display font-bold text-slate-900">
-                  Windows Desktop Terminal &amp; Persistent Local Database (Phase 5)
+                  Terminal &amp; Data Backup
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Hardware peripherals, local persistent database engine, and future Electron + SQLite boundaries.
+                  Manage terminal identity, software updates, and local offline data backups.
                 </p>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
                   <span className="text-slate-500">Assigned Terminal ID</span>
-                  <p className="font-mono font-bold text-slate-900">
+                  <p className="font-bold text-slate-900">
                     {activeShop.terminalId}
                   </p>
                 </div>
                 <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
-                  <span className="text-slate-500">Current Storage Adapter</span>
+                  <span className="text-slate-500">Local Data Storage</span>
                   <div className="flex items-center gap-2 mt-0.5">
-                    <span className="px-2 py-0.5 rounded font-mono font-bold text-[11px] bg-emerald-100 text-emerald-800 border border-emerald-300">
-                      IndexedDB (Browser Dev)
+                    <span className="px-2 py-0.5 rounded font-bold text-[11px] bg-emerald-100 text-emerald-800 border border-emerald-300">
+                      Active &amp; Protected
                     </span>
                     <span className="text-[11px] text-slate-500">
-                      sqlite-electron-desktop ready
+                      Offline-ready
                     </span>
                   </div>
                 </div>
                 <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
-                  <span className="text-slate-500">Schema Version</span>
-                  <p className="font-mono font-bold text-slate-900">
-                    v5 (Minor-unit Integer Kobo Currency)
+                  <span className="text-slate-500">Active Branch</span>
+                  <p className="font-bold text-slate-900">
+                    {activeShop.name} ({activeShop.code})
                   </p>
                 </div>
                 <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
                   <span className="text-slate-500">Application Version</span>
                   <div className="flex items-center justify-between gap-2">
-                    <p className="font-mono font-bold text-slate-900">
+                    <p className="font-bold text-slate-900">
                       v{APP_VERSION}
                     </p>
                     {typeof window !== 'undefined' && window.smartmindDesktopApi?.checkForUpdates && (
@@ -3060,70 +3061,102 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                             console.warn('Update check failed:', e);
                           }
                         }}
-                        className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 rounded border border-emerald-300 transition-colors"
+                        className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 rounded border border-emerald-300 transition-colors cursor-pointer"
                       >
                         Check for Updates
                       </button>
                     )}
                   </div>
                 </div>
-                <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
-                  <span className="text-slate-500">Desktop Packaging Target</span>
-                  <p className="font-semibold text-slate-900">
-                    Windows Desktop App (Electron + better-sqlite3)
-                  </p>
-                </div>
-                <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-1 md:col-span-2">
-                  <span className="text-slate-500 flex items-center gap-1.5">
-                    <Database className="w-3.5 h-3.5 text-emerald-700" />
-                    <span>Target Local SQLite Database File Path</span>
-                  </span>
-                  <p className="font-mono text-slate-800 select-all">
-                    C:\ProgramData\SmartMindPOS\data\{business.id}\{activeShop.id}\pos_local.sqlite3
-                  </p>
-                </div>
               </div>
 
-              {/* Database Backup & Export Section */}
+              {/* Offline Backup & Restore Section */}
               <div className="p-4 rounded-xl border border-slate-200 bg-white space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <h3 className="font-bold text-slate-900">Database Backup &amp; Offline Queue Export</h3>
-                    <p className="text-[11px] text-slate-500">
-                      Export a sanitized JSON snapshot of all products, stock movements, historical sales, and offline queue entries (passwords/tokens omitted).
+                    <h3 className="font-bold text-slate-900">Offline Backup &amp; Restore</h3>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Download a backup of your products, stock movements, and sales history, or restore data from a previously saved backup file.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        const { getDatabaseAdapter } = await import('../db');
-                        const { DatabaseBackupService } = await import('../services/databaseBackupService');
-                        const adapter = getDatabaseAdapter();
-                        const backupService = new DatabaseBackupService(adapter);
-                        const backup = await backupService.exportBackup();
-                        const blob = new Blob([JSON.stringify(backup, null, 2)], {
-                          type: 'application/json',
-                        });
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement('a');
-                        a.href = url;
-                        a.download = `smartmind-pos-backup-${activeShop.code}-${new Date().toISOString().slice(0, 10)}.json`;
-                        a.click();
-                        URL.revokeObjectURL(url);
-                        setSavedBanner('Database backup successfully exported.');
-                      } catch (err: any) {
-                        alert('Failed to generate database backup: ' + err.message);
-                      }
-                    }}
-                    className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold flex items-center gap-1.5 cursor-pointer shrink-0"
-                  >
-                    <Database className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>Download DB Backup (.json)</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const { getDatabaseAdapter } = await import('../db');
+                          const { DatabaseBackupService } = await import('../services/databaseBackupService');
+                          const adapter = getDatabaseAdapter();
+                          const backupService = new DatabaseBackupService(adapter);
+                          const backup = await backupService.exportBackup(APP_VERSION, {
+                            businessId: business.id,
+                          });
+                          const blob = new Blob([JSON.stringify(backup, null, 2)], {
+                            type: 'application/json',
+                          });
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = `smartmind-pos-backup-${activeShop.code}-${new Date().toISOString().slice(0, 10)}.json`;
+                          a.click();
+                          URL.revokeObjectURL(url);
+                          setSavedBanner('Backup file downloaded successfully.');
+                        } catch (err: any) {
+                          alert('Failed to generate backup: ' + (err?.message || 'Unknown error'));
+                        }
+                      }}
+                      className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Database className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Download Backup (.json)</span>
+                    </button>
+
+                    <label className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold flex items-center gap-1.5 cursor-pointer">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Restore Backup</span>
+                      <input
+                        type="file"
+                        accept=".json,application/json"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!file) return;
+                          try {
+                            const text = await file.text();
+                            const parsed = JSON.parse(text);
+                            if (!parsed || parsed.format !== 'smartmind_pos_backup' || !parsed.data) {
+                              alert('Invalid SmartMind POS backup file.');
+                              return;
+                            }
+                            const counts = parsed.recordCounts || {};
+                            const confirmed = window.confirm(
+                              `Restore backup from ${parsed.exportedAt ? String(parsed.exportedAt).slice(0, 10) : 'selected file'}?\n\n` +
+                              `• Products: ${counts.products ?? parsed.data.products?.length ?? 0}\n` +
+                              `• Sales: ${counts.sales ?? parsed.data.sales?.length ?? 0}\n` +
+                              `• Shops: ${counts.shops ?? parsed.data.shops?.length ?? 0}\n\n` +
+                              `Existing matching records will be updated.`
+                            );
+                            if (!confirmed) return;
+
+                            const { getDatabaseAdapter } = await import('../db');
+                            const { DatabaseBackupService } = await import('../services/databaseBackupService');
+                            const adapter = getDatabaseAdapter();
+                            const backupService = new DatabaseBackupService(adapter);
+                            const result = await backupService.restoreBackup(parsed, {
+                              expectedBusinessId: business.id,
+                            });
+                            setSavedBanner(`${result.message} Refresh the page if needed to view restored records.`);
+                          } catch (err: any) {
+                            alert('Failed to restore backup: ' + (err?.message || 'Invalid backup file'));
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
                 </div>
                 <div className="text-[11px] text-slate-500 bg-slate-50 p-2.5 rounded border border-slate-200">
-                  <strong>SQLite Hot Backup Note:</strong> In the Electron desktop environment, live backups run via SQLite WAL mode non-blocking hot backup (<code>VACUUM INTO</code> or <code>better-sqlite3</code> backup API) while sales continue uninterrupted.
+                  <strong>Note:</strong> Backups run safely in the background without interrupting active checkout sales. Passwords and sensitive credentials are never included in exported files.
                 </div>
               </div>
             </div>
