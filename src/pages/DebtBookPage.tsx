@@ -30,8 +30,11 @@ import {
 } from '../types/pos';
 import {
   calculateDebtBookSummary,
+  computeCreditDueDate,
   CreateDebtCustomerInput,
+  evaluateDebtDueStatus,
   formatCurrency,
+  getTodayYmd,
   validateDebtCustomerInput,
 } from '../utils/posCalculations';
 import { downloadDebtBookReportPdf } from '../utils/pdfGenerator';
@@ -63,6 +66,7 @@ interface DebtBookPageProps {
       paymentMethod?: PaymentMethod;
       reference?: string;
       notes?: string;
+      dueDate?: string;
     }
   ) => void;
 }
@@ -90,6 +94,8 @@ export const DebtBookPage: React.FC<DebtBookPageProps> = ({
   onRecordDebtTransaction,
 }) => {
   const currencySymbol = business.currencySymbol;
+  const todayYmd = getTodayYmd();
+  const [overdueOnlyFilter, setOverdueOnlyFilter] = useState(false);
   const draftKey = `smartmind_debt_book_draft_${shop.id}`;
 
   const savedDraft = useMemo<Partial<DebtCustomerFormDraft> | null>(() => {
@@ -211,7 +217,21 @@ export const DebtBookPage: React.FC<DebtBookPageProps> = ({
     useState<PaymentMethod>('cash');
   const [txModalReference, setTxModalReference] = useState('');
   const [txModalNotes, setTxModalNotes] = useState('');
+  const [txModalTermOption, setTxModalTermOption] = useState<
+    '7' | '14' | '30' | 'custom' | 'none'
+  >('7');
+  const [txModalCustomDueDate, setTxModalCustomDueDate] = useState(() =>
+    computeCreditDueDate(getTodayYmd(), 7)
+  );
   const [txModalError, setTxModalError] = useState<string | null>(null);
+
+  const resolvedTxModalDueDate = useMemo(() => {
+    if (txModalTermOption === 'none') return undefined;
+    if (txModalTermOption === 'custom') {
+      return txModalCustomDueDate.trim() || undefined;
+    }
+    return computeCreditDueDate(todayYmd, Number(txModalTermOption));
+  }, [txModalTermOption, txModalCustomDueDate, todayYmd]);
 
   const summary = useMemo(
     () =>
@@ -226,14 +246,23 @@ export const DebtBookPage: React.FC<DebtBookPageProps> = ({
 
   const filteredCustomers = useMemo(() => {
     const q = customerSearch.trim().toLowerCase();
-    if (!q) return shopDebtCustomers;
-    return shopDebtCustomers.filter(
-      (c) =>
+    return shopDebtCustomers.filter((c) => {
+      if (overdueOnlyFilter) {
+        const dueInfo = evaluateDebtDueStatus(
+          c.nextDueDate,
+          c.balanceRemaining,
+          todayYmd
+        );
+        if (dueInfo.status !== 'overdue') return false;
+      }
+      if (!q) return true;
+      return (
         c.fullName.toLowerCase().includes(q) ||
         c.phone.toLowerCase().includes(q) ||
         (c.notes ?? '').toLowerCase().includes(q)
-    );
-  }, [shopDebtCustomers, customerSearch]);
+      );
+    });
+  }, [shopDebtCustomers, customerSearch, overdueOnlyFilter, todayYmd]);
 
   const filteredTransactions = useMemo(() => {
     const q = txSearch.trim().toLowerCase();
@@ -430,6 +459,8 @@ export const DebtBookPage: React.FC<DebtBookPageProps> = ({
     setTxModalPaymentMethod('cash');
     setTxModalReference('');
     setTxModalNotes('');
+    setTxModalTermOption('7');
+    setTxModalCustomDueDate(computeCreditDueDate(todayYmd, 7));
     setTxModalError(null);
   };
 
@@ -469,6 +500,7 @@ export const DebtBookPage: React.FC<DebtBookPageProps> = ({
         txModalType === 'deposit' ? txModalPaymentMethod : undefined,
       reference: txModalReference,
       notes: txModalNotes,
+      dueDate: txModalType === 'credit' ? resolvedTxModalDueDate : undefined,
     });
 
     setSavedBannerMessage(
@@ -1130,6 +1162,18 @@ export const DebtBookPage: React.FC<DebtBookPageProps> = ({
                   />
                 </div>
 
+                <button
+                  type="button"
+                  onClick={() => setOverdueOnlyFilter((prev) => !prev)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                    overdueOnlyFilter
+                      ? 'bg-rose-600 text-white border-rose-600'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  Overdue Only
+                </button>
+
                 <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-50">
                   <button
                     type="button"
@@ -1273,19 +1317,42 @@ export const DebtBookPage: React.FC<DebtBookPageProps> = ({
                           </td>
 
                           <td className="py-3.5 px-4 text-center">
-                            {isSettled ? (
-                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                Settled
-                              </span>
-                            ) : isOverLimit ? (
-                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-rose-50 text-rose-700 border border-rose-200">
-                                Over Credit Limit
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200">
-                                Active Balance
-                              </span>
-                            )}
+                            <div className="flex flex-col items-center gap-1">
+                              {isSettled ? (
+                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                  Settled
+                                </span>
+                              ) : isOverLimit ? (
+                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-rose-50 text-rose-700 border border-rose-200">
+                                  Over Credit Limit
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200">
+                                  Active Balance
+                                </span>
+                              )}
+                              {!isSettled && (() => {
+                                const dueInfo = evaluateDebtDueStatus(
+                                  customer.nextDueDate,
+                                  customer.balanceRemaining,
+                                  todayYmd
+                                );
+                                if (dueInfo.status === 'none') return null;
+                                return (
+                                  <span
+                                    className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold border ${
+                                      dueInfo.status === 'overdue'
+                                        ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                        : dueInfo.status === 'due_today'
+                                        ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                        : 'bg-slate-50 text-slate-600 border-slate-200'
+                                    }`}
+                                  >
+                                    {customer.nextDueDate} · {dueInfo.label}
+                                  </span>
+                                );
+                              })()}
+                            </div>
                           </td>
 
                           <td className="py-3.5 px-4 text-right">
@@ -1775,6 +1842,54 @@ export const DebtBookPage: React.FC<DebtBookPageProps> = ({
                     <option value="bank_transfer">Bank Transfer</option>
                     <option value="pos_card">POS Card</option>
                   </select>
+                </div>
+              )}
+
+              {txModalType === 'credit' && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-slate-700">
+                      Payment Due Term
+                    </span>
+                    <span className="font-semibold text-amber-800">
+                      {resolvedTxModalDueDate
+                        ? `Due: ${resolvedTxModalDueDate}`
+                        : 'No due date'}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { id: '7', label: '7 Days' },
+                        { id: '14', label: '14 Days' },
+                        { id: '30', label: '30 Days' },
+                        { id: 'custom', label: 'Custom' },
+                        { id: 'none', label: 'None' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setTxModalTermOption(opt.id)}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                          txModalTermOption === opt.id
+                            ? 'bg-amber-600 text-white border-amber-600'
+                            : 'bg-amber-50/70 text-amber-900 border-amber-200 hover:bg-amber-100'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  {txModalTermOption === 'custom' && (
+                    <input
+                      type="date"
+                      min={todayYmd}
+                      value={txModalCustomDueDate}
+                      onChange={(e) => setTxModalCustomDueDate(e.target.value)}
+                      className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 focus:border-emerald-600 focus:outline-none"
+                    />
+                  )}
                 </div>
               )}
 

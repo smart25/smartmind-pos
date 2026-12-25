@@ -55,6 +55,7 @@ import {
   calculateCartTotals,
   calculateReceiptReturnResult,
   closePosCustomerTab,
+  computeCreditDueDate,
   formatSplitPaymentBreakdown,
   validateSplitPayments,
   createPosCustomerTab,
@@ -106,7 +107,8 @@ interface PosPageProps {
     creditCustomer?: DebtCustomer,
     paymentSplits?: SplitPaymentEntry[],
     vipSurchargePercent?: number,
-    vipSurchargeAmount?: number
+    vipSurchargeAmount?: number,
+    creditDueDate?: string
   ) => SaleTransaction;
   onProcessReceiptReturn?: (
     saleId: string,
@@ -122,6 +124,7 @@ interface PosPageProps {
       paymentMethod?: PaymentMethod;
       reference?: string;
       notes?: string;
+      dueDate?: string;
     }
   ) => void;
   onOpenDebtBook?: () => void;
@@ -521,6 +524,20 @@ export const PosPage: React.FC<PosPageProps> = ({
   const [creditSaleFeedback, setCreditSaleFeedback] = useState<string | null>(
     null
   );
+  const [creditTermOption, setCreditTermOption] = useState<
+    '7' | '14' | '30' | 'custom' | 'none'
+  >('7');
+  const [customCreditDueDate, setCustomCreditDueDate] = useState(() =>
+    computeCreditDueDate(getTodayYmd(), 7)
+  );
+
+  const resolvedCreditDueDate = React.useMemo(() => {
+    if (creditTermOption === 'none') return undefined;
+    if (creditTermOption === 'custom') {
+      return customCreditDueDate.trim() || undefined;
+    }
+    return computeCreditDueDate(todayYmd, Number(creditTermOption));
+  }, [creditTermOption, customCreditDueDate, todayYmd]);
 
   // Add New Customer Modal Form State (mirrors Debt Book registration form)
   const [showAddCustomerModal, setShowAddCustomerModal] = useState(false);
@@ -701,7 +718,8 @@ export const PosPage: React.FC<PosPageProps> = ({
       selectedCreditCustomer,
       undefined,
       totals.vipSurchargePercent,
-      totals.vipSurchargeAmount
+      totals.vipSurchargeAmount,
+      resolvedCreditDueDate
     );
 
     if (shop.enableKitchenOrderPrinting) {
@@ -3531,6 +3549,55 @@ export const PosPage: React.FC<PosPageProps> = ({
                                   Note: {selectedCreditCustomer.notes}
                                 </p>
                               )}
+
+                              {/* Credit Facility Duration / Due Date Selector */}
+                              <div className="pt-2 border-t border-amber-200/70 space-y-1.5">
+                                <div className="flex items-center justify-between text-[11px]">
+                                  <span className="font-semibold text-slate-700">
+                                    Payment Due Term
+                                  </span>
+                                  <span className="font-semibold text-amber-800">
+                                    {resolvedCreditDueDate
+                                      ? `Due: ${resolvedCreditDueDate}`
+                                      : 'No due date'}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {(
+                                    [
+                                      { id: '7', label: '7 Days' },
+                                      { id: '14', label: '14 Days' },
+                                      { id: '30', label: '30 Days' },
+                                      { id: 'custom', label: 'Custom' },
+                                      { id: 'none', label: 'None' },
+                                    ] as const
+                                  ).map((opt) => (
+                                    <button
+                                      key={opt.id}
+                                      type="button"
+                                      onClick={() => setCreditTermOption(opt.id)}
+                                      className={`px-2 py-1 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
+                                        creditTermOption === opt.id
+                                          ? 'bg-amber-600 text-white border-amber-600'
+                                          : 'bg-amber-50/70 text-amber-900 border-amber-200 hover:bg-amber-100'
+                                      }`}
+                                    >
+                                      {opt.label}
+                                    </button>
+                                  ))}
+                                </div>
+                                {creditTermOption === 'custom' && (
+                                  <input
+                                    type="date"
+                                    min={todayYmd}
+                                    value={customCreditDueDate}
+                                    onChange={(e) =>
+                                      setCustomCreditDueDate(e.target.value)
+                                    }
+                                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-amber-300 rounded-lg text-slate-900 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                                  />
+                                )}
+                              </div>
                             </div>
 
                             {/* Button to Complete Sale on Credit */}

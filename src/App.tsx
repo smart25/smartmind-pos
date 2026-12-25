@@ -52,6 +52,7 @@ import {
   evaluateSubscriptionAccess,
 } from './utils/subscriptionHelpers';
 import {
+  buildDebtDueNotifications,
   buildExpiryNotifications,
   buildLowStockNotifications,
   ExpiryAlertMilestone,
@@ -1487,7 +1488,7 @@ const activeShop = useMemo(() => {
   const [expiryToast, setExpiryToast] = useState<{
     title: string;
     body: string;
-    primaryTarget: 'expiry' | 'low_stock';
+    primaryTarget: 'expiry' | 'low_stock' | 'debt_book';
     milestone: 'all' | ExpiryAlertMilestone;
     isUrgent: boolean;
   } | null>(null);
@@ -1511,6 +1512,14 @@ const activeShop = useMemo(() => {
     [activeShopProducts]
   );
 
+  const activeShopDebtDueAlerts = useMemo(() => {
+    if (!activeShop) return [];
+    const scopedCustomers = debtCustomers.filter(
+      (c) => c.shopId === activeShop.id && c.businessId === activeBusiness.id
+    );
+    return buildDebtDueNotifications(scopedCustomers, expiryTodayYmd);
+  }, [debtCustomers, activeShop, activeBusiness.id, expiryTodayYmd]);
+
   // Sync per-user read keys and trigger one-time toast + native OS notification per milestone
   useEffect(() => {
     if (!currentUser?.id || !activeShop?.id) {
@@ -1518,7 +1527,11 @@ const activeShop = useMemo(() => {
       return;
     }
 
-    const allActiveAlerts = [...activeShopExpiryAlerts, ...activeShopLowStockAlerts];
+    const allActiveAlerts = [
+      ...activeShopExpiryAlerts,
+      ...activeShopLowStockAlerts,
+      ...activeShopDebtDueAlerts,
+    ];
 
     const savedRead = pruneStaleAlertKeys(
       loadSavedAlertKeys('read', currentUser.id, activeShop.id),
@@ -1541,10 +1554,21 @@ const activeShop = useMemo(() => {
     const newlyTriggeredStock = activeShopLowStockAlerts.filter(
       (alert) => !savedNotified.has(alert.key)
     );
+    const newlyTriggeredDebt = activeShopDebtDueAlerts.filter(
+      (alert) => !savedNotified.has(alert.key)
+    );
 
-    if (newlyTriggeredExpiry.length > 0 || newlyTriggeredStock.length > 0) {
+    if (
+      newlyTriggeredExpiry.length > 0 ||
+      newlyTriggeredStock.length > 0 ||
+      newlyTriggeredDebt.length > 0
+    ) {
       const nextNotified = new Set(savedNotified);
-      for (const item of [...newlyTriggeredExpiry, ...newlyTriggeredStock]) {
+      for (const item of [
+        ...newlyTriggeredExpiry,
+        ...newlyTriggeredStock,
+        ...newlyTriggeredDebt,
+      ]) {
         nextNotified.add(item.key);
       }
       saveAlertKeys('notified', currentUser.id, activeShop.id, nextNotified);
@@ -1552,6 +1576,7 @@ const activeShop = useMemo(() => {
       const summary = summarizeUnifiedShopAlerts({
         newExpiryAlerts: newlyTriggeredExpiry,
         newLowStockAlerts: newlyTriggeredStock,
+        newDebtDueAlerts: newlyTriggeredDebt,
         shopName: activeShop.name,
       });
 
@@ -1573,6 +1598,7 @@ const activeShop = useMemo(() => {
     activeShop?.name,
     activeShopExpiryAlerts,
     activeShopLowStockAlerts,
+    activeShopDebtDueAlerts,
     sessionStage,
   ]);
 
@@ -1601,10 +1627,17 @@ const activeShop = useMemo(() => {
     const next = new Set([
       ...activeShopExpiryAlerts.map((a) => a.key),
       ...activeShopLowStockAlerts.map((a) => a.key),
+      ...activeShopDebtDueAlerts.map((a) => a.key),
     ]);
     setReadExpiryAlertKeys(next);
     saveAlertKeys('read', currentUser.id, activeShop.id, next);
-  }, [currentUser?.id, activeShop?.id, activeShopExpiryAlerts, activeShopLowStockAlerts]);
+  }, [
+    currentUser?.id,
+    activeShop?.id,
+    activeShopExpiryAlerts,
+    activeShopLowStockAlerts,
+    activeShopDebtDueAlerts,
+  ]);
 
   const handleOpenExpiringProductsFromAlert = useCallback(
     (filter: 'all' | ExpiryAlertMilestone = 'all') => {
@@ -3773,7 +3806,8 @@ useEffect(() => {
     creditCustomer?: DebtCustomer,
     paymentSplits?: import('./types/pos').SplitPaymentEntry[],
     vipSurchargePercent?: number,
-    vipSurchargeAmount?: number
+    vipSurchargeAmount?: number,
+    creditDueDate?: string
   ): SaleTransaction => {
     if (!activeShop) {
       throw new Error('No active shop selected');
@@ -3872,6 +3906,7 @@ useEffect(() => {
         notes: `POS Credit Sale (${receiptNumber}) — ${totalItemsCount} item${
           totalItemsCount === 1 ? '' : 's'
         }`,
+        dueDate: creditDueDate,
       });
     }
 
@@ -5091,6 +5126,7 @@ useEffect(() => {
       paymentMethod?: PaymentMethod;
       reference?: string;
       notes?: string;
+      dueDate?: string;
       customerOverride?: DebtCustomer;
     }
   ): DebtCustomer | null => {
@@ -5130,6 +5166,7 @@ useEffect(() => {
         paymentMethod: options?.paymentMethod,
         reference: trimmedRef || undefined,
         notes: options?.notes,
+        dueDate: options?.dueDate,
         user: currentUser,
         timestampIso: nowFormatted,
       }
@@ -6215,13 +6252,17 @@ useEffect(() => {
             onTriggerSync={syncPendingSalesWithCloud}
             expiryAlerts={activeShopExpiryAlerts}
             lowStockAlerts={activeShopLowStockAlerts}
+            debtDueAlerts={activeShopDebtDueAlerts}
             readExpiryAlertKeys={readExpiryAlertKeys}
             onMarkExpiryAlertRead={handleMarkExpiryAlertRead}
             onMarkAllExpiryAlertsRead={handleMarkAllExpiryAlertsRead}
             canAccessExpiringProducts={canUserAccessView(currentUser, 'expiring_products')}
             canAccessInventory={canUserAccessView(currentUser, 'inventory')}
+            canAccessDebtBook={canUserAccessView(currentUser, 'debt_book')}
             onOpenExpiringProducts={handleOpenExpiringProductsFromAlert}
             onOpenLowStockInventory={handleOpenLowStockInventoryFromAlert}
+            onOpenDebtBook={() => setActiveView('debt_book')}
+            currencySymbol={activeBusiness.currencySymbol}
             uiTheme={uiTheme}
             onToggleUiTheme={handleToggleUiTheme}
           />
@@ -6557,7 +6598,21 @@ useEffect(() => {
             <p className="text-[11px] mt-0.5 leading-relaxed opacity-90">
               {expiryToast.body}
             </p>
-            {expiryToast.primaryTarget === 'low_stock' &&
+            {expiryToast.primaryTarget === 'debt_book' &&
+            canUserAccessView(currentUser, 'debt_book') ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setExpiryToast(null);
+                  setActiveView('debt_book');
+                }}
+                className={`mt-2 text-[11px] font-bold underline underline-offset-2 ${
+                  expiryToast.isUrgent ? 'text-rose-800' : 'text-amber-900'
+                }`}
+              >
+                Open Debt Book →
+              </button>
+            ) : expiryToast.primaryTarget === 'low_stock' &&
             canUserAccessView(currentUser, 'inventory') ? (
               <button
                 type="button"

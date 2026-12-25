@@ -2835,6 +2835,55 @@ export function calculateDebtBookSummary(
  * Applies a credit or deposit transaction to a DebtCustomer record, computing updated
  * Total Credit, Amount Paid, Balance Remaining, and checking credit limit status.
  */
+export function computeCreditDueDate(baseYmd: string, days: number): string {
+  const [y, m, d] = baseYmd.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, (d || 1) + Math.max(0, Math.floor(days)));
+  const yy = dt.getFullYear();
+  const mm = String(dt.getMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+export function evaluateDebtDueStatus(
+  dueDate: string | undefined,
+  balanceRemaining: number,
+  todayYmd: string
+): {
+  status: 'settled' | 'none' | 'overdue' | 'due_today' | 'upcoming';
+  daysDiff: number;
+  label: string;
+} {
+  if (balanceRemaining <= 0) {
+    return { status: 'settled', daysDiff: 0, label: 'Settled' };
+  }
+  const cleanDue = dueDate?.trim();
+  if (!cleanDue) {
+    return { status: 'none', daysDiff: 0, label: 'No due date' };
+  }
+  const [ty, tm, td] = todayYmd.split('-').map(Number);
+  const [dy, dm, dd] = cleanDue.split('-').map(Number);
+  const todayMs = Date.UTC(ty, (tm || 1) - 1, td || 1);
+  const dueMs = Date.UTC(dy, (dm || 1) - 1, dd || 1);
+  const daysDiff = Math.round((dueMs - todayMs) / 86_400_000);
+
+  if (daysDiff < 0) {
+    const overdueDays = Math.abs(daysDiff);
+    return {
+      status: 'overdue',
+      daysDiff: overdueDays,
+      label: `Overdue by ${overdueDays} day${overdueDays === 1 ? '' : 's'}`,
+    };
+  }
+  if (daysDiff === 0) {
+    return { status: 'due_today', daysDiff: 0, label: 'Due Today' };
+  }
+  return {
+    status: 'upcoming',
+    daysDiff,
+    label: `Due in ${daysDiff} day${daysDiff === 1 ? '' : 's'}`,
+  };
+}
+
 export function applyDebtTransaction(
   customer: DebtCustomer,
   type: DebtTransactionType,
@@ -2843,6 +2892,7 @@ export function applyDebtTransaction(
     paymentMethod?: PaymentMethod;
     reference?: string;
     notes?: string;
+    dueDate?: string;
     user: User;
     timestampIso: string;
   }
@@ -2869,11 +2919,21 @@ export function applyDebtTransaction(
     customer.creditLimitAmount > 0 &&
     nextBalanceRemaining > customer.creditLimitAmount;
 
+  const cleanDueDate = type === 'credit' ? options.dueDate?.trim() || undefined : undefined;
+  let nextDueDate = customer.nextDueDate;
+  if (nextBalanceRemaining <= 0) {
+    nextDueDate = undefined;
+  } else if (cleanDueDate) {
+    nextDueDate =
+      nextDueDate && nextDueDate < cleanDueDate ? nextDueDate : cleanDueDate;
+  }
+
   const updatedCustomer: DebtCustomer = {
     ...customer,
     totalCredit: nextTotalCredit,
     amountPaid: nextAmountPaid,
     balanceRemaining: nextBalanceRemaining,
+    nextDueDate,
     updatedAt: options.timestampIso,
   };
 
@@ -2896,6 +2956,7 @@ export function applyDebtTransaction(
       (type === 'credit'
         ? 'Credit sale / goods taken on credit'
         : 'Customer deposit / debt repayment'),
+    dueDate: cleanDueDate,
     recordedByUserId: options.user.id,
     recordedByName: options.user.fullName,
     createdAt: options.timestampIso,

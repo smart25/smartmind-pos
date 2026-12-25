@@ -3164,53 +3164,69 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
           {/* 6. SYNCHRONIZATION SETTINGS */}
           {activeTab === 'sync' && (
-            <div className="space-y-5 text-xs">
+            <div className="space-y-4 text-xs">
               <div className="border-b border-slate-100 pb-4">
                 <h2 className="text-base font-display font-bold text-slate-900">
-                  Offline Queue &amp; Cloud Synchronization Settings
+                  Cloud Synchronization
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Configure how local SQLite transactions will sync with Firebase Cloud Services in Phase 3.
+                  View your branch&apos;s real-time cloud sync status and pending offline transactions.
                 </p>
               </div>
 
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-slate-800 space-y-1">
-                <p className="font-semibold text-slate-900">
-                  Multi-Shop Cloud Synchronization Engine
-                </p>
-                <p className="text-slate-600">
-                  Active Cloud Sync · Live Firestore &amp; Offline SQLite Engine
-                </p>
-              </div>
-
-              <div>
-                <p className="font-semibold text-slate-800 mb-2">
-                  Test Top-Bar Connectivity Status States:
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {(
-                    [
-                      'online',
-                      'offline',
-                      'pending_sync',
-                      'syncing',
-                      'sync_error',
-                    ] as ConnectivityState[]
-                  ).map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => onChangeConnectivityState(st)}
-                      className={`px-3 py-2 rounded-lg border font-semibold capitalize cursor-pointer ${
-                        connectivity.state === st
-                          ? 'bg-emerald-600 text-white border-emerald-600'
-                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
+                  <span className="text-slate-500">Connection Status</span>
+                  <div className="flex items-center gap-2 mt-0.5">
+                    <span
+                      className={`px-2 py-0.5 rounded font-bold text-[11px] border ${
+                        connectivity.state === 'online'
+                          ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                          : connectivity.state === 'sync_error'
+                          ? 'bg-rose-100 text-rose-800 border-rose-300'
+                          : 'bg-amber-100 text-amber-800 border-amber-300'
                       }`}
                     >
-                      {st.replace('_', ' ')}
-                    </button>
-                  ))}
+                      {connectivity.state === 'online'
+                        ? 'Connected & Synced'
+                        : connectivity.state === 'offline'
+                        ? 'Offline (Saving Locally)'
+                        : connectivity.state === 'syncing'
+                        ? 'Syncing...'
+                        : connectivity.state === 'pending_sync'
+                        ? 'Pending Sync'
+                        : 'Sync Attention Needed'}
+                    </span>
+                  </div>
                 </div>
+
+                <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
+                  <span className="text-slate-500">Pending Offline Queue</span>
+                  <p className="font-bold text-slate-900">
+                    {connectivity.pendingTransactionsCount}{' '}
+                    {connectivity.pendingTransactionsCount === 1
+                      ? 'transaction waiting'
+                      : 'transactions waiting'}
+                  </p>
+                </div>
+
+                <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
+                  <span className="text-slate-500">Last Synced</span>
+                  <p className="font-bold text-slate-900">
+                    {activeShop.lastSyncedAt || 'Up to date'}
+                  </p>
+                </div>
+
+                <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
+                  <span className="text-slate-500">Active Branch</span>
+                  <p className="font-bold text-slate-900">
+                    {activeShop.name} ({activeShop.code})
+                  </p>
+                </div>
+              </div>
+
+              <div className="text-[11px] text-slate-500 bg-slate-50 p-3 rounded-lg border border-slate-200">
+                <strong>Automatic Offline Protection:</strong> Sales and inventory updates are automatically saved locally if your internet disconnects, and sync back to the cloud as soon as connection returns.
               </div>
             </div>
           )}

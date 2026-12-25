@@ -18,6 +18,7 @@ import {
 import { ConnectivityStatusControl } from './ConnectivityStatusControl';
 import { ExpiryNotificationBell } from './ExpiryNotificationBell';
 import type {
+  DebtDueNotificationItem,
   ExpiryAlertMilestone,
   ExpiryNotificationItem,
   LowStockNotificationItem,
@@ -45,13 +46,17 @@ interface TopBarProps {
   isSwitchingShop?: boolean;
   expiryAlerts?: ExpiryNotificationItem[];
   lowStockAlerts?: LowStockNotificationItem[];
+  debtDueAlerts?: DebtDueNotificationItem[];
   readExpiryAlertKeys?: Set<string>;
   onMarkExpiryAlertRead?: (key: string) => void;
   onMarkAllExpiryAlertsRead?: () => void;
   canAccessExpiringProducts?: boolean;
   canAccessInventory?: boolean;
+  canAccessDebtBook?: boolean;
   onOpenExpiringProducts?: (filter?: ExpiryAlertMilestone | 'all') => void;
   onOpenLowStockInventory?: (filter?: StockAlertMilestone | 'all', productName?: string) => void;
+  onOpenDebtBook?: () => void;
+  currencySymbol?: string;
   uiTheme?: 'light' | 'dark';
   onToggleUiTheme?: () => void;
 }
@@ -152,13 +157,17 @@ export const TopBar: React.FC<TopBarProps> = ({
   isSwitchingShop = false,
   expiryAlerts = [],
   lowStockAlerts = [],
+  debtDueAlerts = [],
   readExpiryAlertKeys = new Set<string>(),
   onMarkExpiryAlertRead,
   onMarkAllExpiryAlertsRead,
   canAccessExpiringProducts = false,
   canAccessInventory = false,
+  canAccessDebtBook = false,
   onOpenExpiringProducts,
   onOpenLowStockInventory,
+  onOpenDebtBook,
+  currencySymbol = '₦',
   uiTheme = 'light',
   onToggleUiTheme,
 }) => {
@@ -259,15 +268,19 @@ export const TopBar: React.FC<TopBarProps> = ({
         <ExpiryNotificationBell
           alerts={expiryAlerts}
           lowStockAlerts={lowStockAlerts}
+          debtDueAlerts={debtDueAlerts}
           readKeys={readExpiryAlertKeys}
           onMarkRead={(key) => onMarkExpiryAlertRead?.(key)}
           onMarkAllRead={() => onMarkAllExpiryAlertsRead?.()}
           canAccessExpiringProducts={canAccessExpiringProducts}
           canAccessInventory={canAccessInventory}
+          canAccessDebtBook={canAccessDebtBook}
           onOpenExpiringProducts={(filter) => onOpenExpiringProducts?.(filter)}
           onOpenLowStockInventory={(filter, productName) =>
             onOpenLowStockInventory?.(filter, productName)
           }
+          onOpenDebtBook={onOpenDebtBook}
+          currencySymbol={currencySymbol}
           shopName={activeShop.name}
         />
 

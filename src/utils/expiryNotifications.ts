@@ -1,4 +1,4 @@
-import type { Product } from '../types/pos';
+import type { DebtCustomer, Product } from '../types/pos';
 
 export type ExpiryAlertMilestone =
   | 'expired'
@@ -48,6 +48,28 @@ export interface LowStockNotificationItem {
 export interface LowStockAlertCounts {
   outOfStock: number;
   lowStock: number;
+  total: number;
+}
+
+export type DebtDueAlertMilestone = 'overdue' | 'due_today' | 'due_in_3_days';
+
+export interface DebtDueNotificationItem {
+  key: string;
+  customerId: string;
+  customerName: string;
+  phone: string;
+  balanceRemaining: number;
+  dueDate: string;
+  daysUntilDue: number;
+  milestone: DebtDueAlertMilestone;
+  milestoneLabel: string;
+  urgency: 'critical' | 'warning' | 'info';
+}
+
+export interface DebtDueAlertCounts {
+  overdue: number;
+  dueToday: number;
+  dueSoon: number;
   total: number;
 }
 
@@ -288,30 +310,124 @@ export function countLowStockAlerts(
 }
 
 /**
- * Combines newly triggered Expiry and/or Low Stock alerts into a single crisp
+ * Builds Debt Book due-date notifications for customers with an unpaid balance
+ * whose payment due date is within 3 days, due today, or overdue.
+ */
+export function buildDebtDueNotifications(
+  customers: DebtCustomer[],
+  todayYmd: string
+): DebtDueNotificationItem[] {
+  const items: DebtDueNotificationItem[] = [];
+
+  for (const c of customers) {
+    if ((c.balanceRemaining || 0) <= 0) continue;
+    const dueDate = c.nextDueDate?.trim();
+    if (!dueDate) continue;
+
+    const daysUntilDue = getDaysUntilExpiryYmd(dueDate, todayYmd);
+    if (daysUntilDue === null || daysUntilDue > 3) continue;
+
+    let milestone: DebtDueAlertMilestone;
+    let milestoneLabel: string;
+    let urgency: DebtDueNotificationItem['urgency'];
+
+    if (daysUntilDue < 0) {
+      const overdueDays = Math.abs(daysUntilDue);
+      milestone = 'overdue';
+      milestoneLabel = `Overdue by ${overdueDays} day${overdueDays === 1 ? '' : 's'}`;
+      urgency = 'critical';
+    } else if (daysUntilDue === 0) {
+      milestone = 'due_today';
+      milestoneLabel = 'Due Today';
+      urgency = 'warning';
+    } else {
+      milestone = 'due_in_3_days';
+      milestoneLabel = `Due in ${daysUntilDue} day${daysUntilDue === 1 ? '' : 's'}`;
+      urgency = 'info';
+    }
+
+    items.push({
+      key: `debt::${c.id}::${dueDate}::${milestone}`,
+      customerId: c.id,
+      customerName: c.fullName,
+      phone: c.phone,
+      balanceRemaining: c.balanceRemaining,
+      dueDate,
+      daysUntilDue,
+      milestone,
+      milestoneLabel,
+      urgency,
+    });
+  }
+
+  return items.sort((a, b) => a.daysUntilDue - b.daysUntilDue);
+}
+
+export function countDebtDueAlerts(
+  alerts: DebtDueNotificationItem[]
+): DebtDueAlertCounts {
+  let overdue = 0;
+  let dueToday = 0;
+  let dueSoon = 0;
+  for (const a of alerts) {
+    if (a.milestone === 'overdue') overdue += 1;
+    else if (a.milestone === 'due_today') dueToday += 1;
+    else dueSoon += 1;
+  }
+  return { overdue, dueToday, dueSoon, total: alerts.length };
+}
+
+/**
+ * Combines newly triggered Expiry, Low Stock, and/or Debt Due alerts into a single crisp
  * toast + native OS notification summary so staff are never spammed.
  */
 export function summarizeUnifiedShopAlerts(params: {
   newExpiryAlerts: ExpiryNotificationItem[];
   newLowStockAlerts: LowStockNotificationItem[];
+  newDebtDueAlerts?: DebtDueNotificationItem[];
   shopName?: string;
 }): {
   title: string;
   body: string;
   isUrgent: boolean;
-  primaryTarget: 'expiry' | 'low_stock';
+  primaryTarget: 'expiry' | 'low_stock' | 'debt_book';
   expiryMilestone?: ExpiryAlertMilestone;
   stockMilestone?: StockAlertMilestone;
 } {
-  const { newExpiryAlerts, newLowStockAlerts, shopName } = params;
+  const {
+    newExpiryAlerts,
+    newLowStockAlerts,
+    newDebtDueAlerts = [],
+    shopName,
+  } = params;
   const expCounts = countExpiryAlerts(newExpiryAlerts);
   const stockCounts = countLowStockAlerts(newLowStockAlerts);
+  const debtCounts = countDebtDueAlerts(newDebtDueAlerts);
 
   const hasExpiry = newExpiryAlerts.length > 0;
   const hasStock = newLowStockAlerts.length > 0;
+  const hasDebt = newDebtDueAlerts.length > 0;
   const suffix = shopName ? ` · ${shopName}` : '';
 
-  if (hasExpiry && !hasStock) {
+  if (hasDebt && !hasExpiry && !hasStock) {
+    const topNames = newDebtDueAlerts
+      .slice(0, 3)
+      .map((a) => `${a.customerName} (${a.milestoneLabel})`)
+      .join(', ');
+    const extra =
+      newDebtDueAlerts.length > 3 ? ` +${newDebtDueAlerts.length - 3} more` : '';
+    return {
+      title:
+        debtCounts.overdue > 0
+          ? `Overdue Credit Payment Alert${suffix}`
+          : `Credit Payment Due Reminder${suffix}`,
+      body: `${topNames}${extra}`,
+      isUrgent: debtCounts.overdue > 0 || debtCounts.dueToday > 0,
+      primaryTarget: 'debt_book',
+    };
+  }
+
+  if (hasExpiry && !hasStock && !hasDebt) {
     const expSummary = summarizeExpiryAlerts(newExpiryAlerts, shopName);
     const expiryMilestone: ExpiryAlertMilestone =
       expCounts.expired > 0
@@ -330,7 +446,7 @@ export function summarizeUnifiedShopAlerts(params: {
     };
   }
 
-  if (hasStock && !hasExpiry) {
+  if (hasStock && !hasExpiry && !hasDebt) {
     const parts: string[] = [];
     if (stockCounts.outOfStock > 0) parts.push(`${stockCounts.outOfStock} out of stock`);
     if (stockCounts.lowStock > 0) parts.push(`${stockCounts.lowStock} at/below reorder level`);
@@ -354,18 +470,27 @@ export function summarizeUnifiedShopAlerts(params: {
     };
   }
 
-  // Both expiry & low-stock triggered together
+  // Combined alerts (expiry / low-stock / debt due)
   const parts: string[] = [];
   if (expCounts.total > 0) parts.push(`${expCounts.total} expiry alert${expCounts.total === 1 ? '' : 's'}`);
   if (stockCounts.outOfStock > 0) parts.push(`${stockCounts.outOfStock} out of stock`);
   if (stockCounts.lowStock > 0) parts.push(`${stockCounts.lowStock} low stock`);
+  if (debtCounts.total > 0) parts.push(`${debtCounts.total} credit due`);
 
   return {
-    title: `Shop Stock & Expiry Alerts${suffix}`,
+    title: `Shop Alerts${suffix}`,
     body: `${parts.join(' · ')}. Open the Bell icon to review all items.`,
-    isUrgent: expCounts.expired > 0 || expCounts.in7Days > 0 || stockCounts.outOfStock > 0,
+    isUrgent:
+      expCounts.expired > 0 ||
+      expCounts.in7Days > 0 ||
+      stockCounts.outOfStock > 0 ||
+      debtCounts.overdue > 0,
     primaryTarget:
-      expCounts.expired > 0 || expCounts.in7Days > 0 ? 'expiry' : 'low_stock',
+      expCounts.expired > 0 || expCounts.in7Days > 0
+        ? 'expiry'
+        : stockCounts.total > 0
+        ? 'low_stock'
+        : 'debt_book',
     expiryMilestone:
       expCounts.expired > 0
         ? 'expired'

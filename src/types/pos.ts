@@ -458,6 +458,7 @@ export interface DebtCustomer {
   totalCredit: number;
   amountPaid: number;
   balanceRemaining: number;
+  nextDueDate?: string;
   createdAt: string;
   updatedAt: string;
   notes?: string;
@@ -475,6 +476,7 @@ export interface DebtTransaction {
   paymentMethod?: PaymentMethod;
   reference: string;
   notes: string;
+  dueDate?: string;
   recordedByUserId: string;
   recordedByName: string;
   createdAt: string;
@@ -566,6 +568,7 @@ export interface Supplier {
   totalAmount: number;
   amountPaid: number;
   balanceRemaining: number;
+  nextDueDate?: string;
   createdAt: string;
   updatedAt: string;
 }

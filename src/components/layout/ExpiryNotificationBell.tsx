@@ -11,44 +11,56 @@ import {
   ChevronRight,
   BellRing,
   Info,
+  BookOpen,
 } from 'lucide-react';
 import {
+  DebtDueNotificationItem,
   ExpiryAlertMilestone,
   ExpiryNotificationItem,
   LowStockNotificationItem,
   StockAlertMilestone,
+  countDebtDueAlerts,
   countExpiryAlerts,
   countLowStockAlerts,
 } from '../../utils/expiryNotifications';
 import { formatExpiryDisplayDate } from '../../pages/ExpiringProductsPage';
+import { formatCurrency } from '../../utils/posCalculations';
 
 interface ExpiryNotificationBellProps {
   alerts: ExpiryNotificationItem[];
   lowStockAlerts?: LowStockNotificationItem[];
+  debtDueAlerts?: DebtDueNotificationItem[];
   readKeys: Set<string>;
   onMarkRead: (key: string) => void;
   onMarkAllRead: () => void;
   canAccessExpiringProducts: boolean;
   canAccessInventory?: boolean;
+  canAccessDebtBook?: boolean;
   onOpenExpiringProducts: (filter?: ExpiryAlertMilestone | 'all') => void;
   onOpenLowStockInventory?: (filter?: StockAlertMilestone | 'all', productName?: string) => void;
+  onOpenDebtBook?: () => void;
+  currencySymbol?: string;
   shopName: string;
 }
 
 export const ExpiryNotificationBell: React.FC<ExpiryNotificationBellProps> = ({
   alerts,
   lowStockAlerts = [],
+  debtDueAlerts = [],
   readKeys,
   onMarkRead,
   onMarkAllRead,
   canAccessExpiringProducts,
   canAccessInventory = canAccessExpiringProducts,
+  canAccessDebtBook = false,
   onOpenExpiringProducts,
   onOpenLowStockInventory,
+  onOpenDebtBook,
+  currencySymbol = '₦',
   shopName,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
-  const [sectionTab, setSectionTab] = useState<'all' | 'expiry' | 'low_stock'>('all');
+  const [sectionTab, setSectionTab] = useState<'all' | 'expiry' | 'low_stock' | 'debt_due'>('all');
   const [selectedExpiryTab, setSelectedExpiryTab] = useState<'all' | ExpiryAlertMilestone>('all');
   const [browserPermission, setBrowserPermission] = useState<string>(() => {
     if (typeof window === 'undefined') return 'unsupported';
@@ -82,7 +94,8 @@ export const ExpiryNotificationBell: React.FC<ExpiryNotificationBellProps> = ({
 
   const expiryCounts = useMemo(() => countExpiryAlerts(alerts), [alerts]);
   const stockCounts = useMemo(() => countLowStockAlerts(lowStockAlerts), [lowStockAlerts]);
-  const totalAlertCount = expiryCounts.total + stockCounts.total;
+  const debtCounts = useMemo(() => countDebtDueAlerts(debtDueAlerts), [debtDueAlerts]);
+  const totalAlertCount = expiryCounts.total + stockCounts.total + debtCounts.total;
 
   const unreadExpiryCount = useMemo(
     () => alerts.filter((a) => !readKeys.has(a.key)).length,
@@ -92,18 +105,27 @@ export const ExpiryNotificationBell: React.FC<ExpiryNotificationBellProps> = ({
     () => lowStockAlerts.filter((a) => !readKeys.has(a.key)).length,
     [lowStockAlerts, readKeys]
   );
-  const unreadCount = unreadExpiryCount + unreadStockCount;
+  const unreadDebtCount = useMemo(
+    () => debtDueAlerts.filter((a) => !readKeys.has(a.key)).length,
+    [debtDueAlerts, readKeys]
+  );
+  const unreadCount = unreadExpiryCount + unreadStockCount + unreadDebtCount;
 
   const visibleExpiryAlerts = useMemo(() => {
-    if (sectionTab === 'low_stock') return [];
+    if (sectionTab === 'low_stock' || sectionTab === 'debt_due') return [];
     if (selectedExpiryTab === 'all') return alerts;
     return alerts.filter((a) => a.milestone === selectedExpiryTab);
   }, [alerts, sectionTab, selectedExpiryTab]);
 
   const visibleStockAlerts = useMemo(() => {
-    if (sectionTab === 'expiry') return [];
+    if (sectionTab === 'expiry' || sectionTab === 'debt_due') return [];
     return lowStockAlerts;
   }, [lowStockAlerts, sectionTab]);
+
+  const visibleDebtAlerts = useMemo(() => {
+    if (sectionTab === 'expiry' || sectionTab === 'low_stock') return [];
+    return debtDueAlerts;
+  }, [debtDueAlerts, sectionTab]);
 
   const handleRequestBrowserPermission = async () => {
     if (typeof Notification === 'undefined') return;
@@ -229,9 +251,9 @@ export const ExpiryNotificationBell: React.FC<ExpiryNotificationBellProps> = ({
             </div>
           )}
 
-          {/* Main Category Tabs: All / Low Stock / Expiry */}
+          {/* Main Category Tabs: All / Low Stock / Expiry / Debt Due */}
           {totalAlertCount > 0 && (
-            <div className="px-3 py-2 border-b border-slate-100 flex items-center gap-1.5">
+            <div className="px-3 py-2 border-b border-slate-100 flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setSectionTab('all')}
@@ -264,6 +286,17 @@ export const ExpiryNotificationBell: React.FC<ExpiryNotificationBellProps> = ({
                 }`}
               >
                 Expiry ({expiryCounts.total})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSectionTab('debt_due')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                  sectionTab === 'debt_due'
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
+                }`}
+              >
+                Debt Due ({debtCounts.total})
               </button>
             </div>
           )}
@@ -298,18 +331,82 @@ export const ExpiryNotificationBell: React.FC<ExpiryNotificationBellProps> = ({
 
           {/* Alert List */}
           <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
-            {visibleStockAlerts.length === 0 && visibleExpiryAlerts.length === 0 ? (
+            {visibleStockAlerts.length === 0 &&
+            visibleExpiryAlerts.length === 0 &&
+            visibleDebtAlerts.length === 0 ? (
               <div className="px-4 py-8 text-center">
                 <Bell className="w-8 h-8 text-slate-300 mx-auto mb-2" />
                 <p className="text-sm font-semibold text-slate-700">
                   All clear!
                 </p>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  No low-stock items or products expiring within 30 days.
+                  No low-stock, expiring products, or upcoming credit due dates.
                 </p>
               </div>
             ) : (
               <>
+                {/* Credit / Debt Due Reminders (within 3 days, today, or overdue) */}
+                {visibleDebtAlerts.map((alert) => {
+                  const isUnread = !readKeys.has(alert.key);
+                  const isOverdue = alert.milestone === 'overdue';
+                  return (
+                    <div
+                      key={alert.key}
+                      onClick={() => {
+                        if (isUnread) onMarkRead(alert.key);
+                        if (canAccessDebtBook && onOpenDebtBook) {
+                          setIsOpen(false);
+                          onOpenDebtBook();
+                        }
+                      }}
+                      className={`px-3.5 py-2.5 flex items-start gap-2.5 transition-colors ${
+                        canAccessDebtBook ? 'cursor-pointer hover:bg-slate-50' : ''
+                      } ${isUnread ? 'bg-indigo-50/45' : 'bg-white'}`}
+                    >
+                      <div className="mt-0.5">
+                        <BookOpen
+                          className={`w-4 h-4 shrink-0 ${
+                            isOverdue ? 'text-rose-600' : 'text-indigo-600'
+                          }`}
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-bold text-slate-900 truncate">
+                            {alert.customerName}
+                          </p>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                              isOverdue
+                                ? 'bg-rose-100 text-rose-800'
+                                : alert.milestone === 'due_today'
+                                ? 'bg-amber-100 text-amber-900'
+                                : 'bg-indigo-100 text-indigo-800'
+                            }`}
+                          >
+                            {alert.milestoneLabel}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-600 mt-0.5">
+                          Owed: <strong>{formatCurrency(alert.balanceRemaining, currencySymbol)}</strong> · Due {alert.dueDate}
+                        </p>
+                      </div>
+                      {isUnread && (
+                        <button
+                          type="button"
+                          title="Mark as read"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onMarkRead(alert.key);
+                          }}
+                          className="p-1 rounded hover:bg-slate-200/70 text-slate-400 hover:text-slate-700"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
                 {/* Low Stock / Out of Stock Rows */}
                 {visibleStockAlerts.map((alert) => {
                   const isUnread = !readKeys.has(alert.key);
@@ -464,6 +561,19 @@ export const ExpiryNotificationBell: React.FC<ExpiryNotificationBellProps> = ({
             )}
 
             <div className="flex items-center gap-2.5">
+              {canAccessDebtBook && sectionTab === 'debt_due' && onOpenDebtBook && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsOpen(false);
+                    onOpenDebtBook();
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-800"
+                >
+                  Debt Book
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              )}
               {canAccessInventory && sectionTab === 'low_stock' && onOpenLowStockInventory && (
                 <button
                   type="button"
@@ -477,7 +587,7 @@ export const ExpiryNotificationBell: React.FC<ExpiryNotificationBellProps> = ({
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
               )}
-              {canAccessExpiringProducts && sectionTab !== 'low_stock' && (
+              {canAccessExpiringProducts && sectionTab !== 'low_stock' && sectionTab !== 'debt_due' && (
                 <button
                   type="button"
                   onClick={() => {
