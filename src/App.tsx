@@ -4346,13 +4346,31 @@ useEffect(() => {
     setStockAdjustments((prev) => [adjustment, ...prev]);
 
     if (dataMode !== 'demo') {
-      liveDataService.persistInventoryMovement(adjustment,
+      const supportSessionId =
         isPlatformSupportMode && activeSupportSession
           ? activeSupportSession.supportSessionId
-          : undefined
-      ).catch((err) => {
-        setLiveErrorMessage(err instanceof Error ? err.message : 'Failed to synchronize inventory movement.');
-      });
+          : undefined;
+      liveDataService
+        .persistLiveProduct(updatedProduct, {
+          operationType: 'update',
+          ...(supportSessionId ? { supportSessionId } : {}),
+        })
+        .catch((err) => {
+          setLiveErrorMessage(
+            err instanceof Error
+              ? err.message
+              : 'Failed to update product stock quantity in Cloud Firestore.'
+          );
+        });
+      liveDataService
+        .persistInventoryMovement(adjustment, supportSessionId)
+        .catch((err) => {
+          setLiveErrorMessage(
+            err instanceof Error
+              ? err.message
+              : 'Failed to synchronize inventory movement.'
+          );
+        });
     }
   };
 
@@ -4381,7 +4399,7 @@ useEffect(() => {
     for (const item of itemsToDispatch) {
       if (item.quantity <= 0) continue;
       const target = activeShopProducts.find((p) => p.id === item.product.id) || item.product;
-      const { adjustment } = applyStockAdjustment(
+      const { updatedProduct, adjustment } = applyStockAdjustment(
         target,
         'damage_spoilage',
         item.quantity,
@@ -4392,13 +4410,23 @@ useEffect(() => {
       setStockAdjustments((prev) => [adjustment, ...prev]);
 
       if (dataMode !== 'demo') {
-        liveDataService.persistInventoryMovement(adjustment,
+        const supportSessionId =
           isPlatformSupportMode && activeSupportSession
             ? activeSupportSession.supportSessionId
-            : undefined
-        ).catch((err) => {
-          console.warn('Inventory dispatch sync warning:', err);
-        });
+            : undefined;
+        liveDataService
+          .persistLiveProduct(updatedProduct, {
+            operationType: 'update',
+            ...(supportSessionId ? { supportSessionId } : {}),
+          })
+          .catch((err) => {
+            console.warn('Product stock dispatch sync warning:', err);
+          });
+        liveDataService
+          .persistInventoryMovement(adjustment, supportSessionId)
+          .catch((err) => {
+            console.warn('Inventory dispatch sync warning:', err);
+          });
       }
     }
   };
@@ -4429,7 +4457,7 @@ useEffect(() => {
     for (const item of itemsToVoid) {
       if (item.quantity <= 0) continue;
       const target = activeShopProducts.find((p) => p.id === item.product.id) || item.product;
-      const { adjustment } = applyStockAdjustment(
+      const { updatedProduct, adjustment } = applyStockAdjustment(
         target,
         'return_in',
         item.quantity,
@@ -4440,13 +4468,23 @@ useEffect(() => {
       setStockAdjustments((prev) => [adjustment, ...prev]);
 
       if (dataMode !== 'demo') {
-        liveDataService.persistInventoryMovement(adjustment,
+        const supportSessionId =
           isPlatformSupportMode && activeSupportSession
             ? activeSupportSession.supportSessionId
-            : undefined
-        ).catch((err) => {
-          console.warn('Inventory void sync warning:', err);
-        });
+            : undefined;
+        liveDataService
+          .persistLiveProduct(updatedProduct, {
+            operationType: 'update',
+            ...(supportSessionId ? { supportSessionId } : {}),
+          })
+          .catch((err) => {
+            console.warn('Product stock void sync warning:', err);
+          });
+        liveDataService
+          .persistInventoryMovement(adjustment, supportSessionId)
+          .catch((err) => {
+            console.warn('Inventory void sync warning:', err);
+          });
       }
     }
   };
