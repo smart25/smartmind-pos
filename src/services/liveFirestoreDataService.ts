@@ -5767,7 +5767,7 @@ export class LiveFirestoreDataService {
         cost_price_kobo: toMinorUnits(product.costPrice), selling_price_kobo: toMinorUnits(product.sellingPrice),
         stock_quantity: product.stockQuantity, reorder_level: product.reorderLevel,
         tax_exempt: 0, is_active: product.isActive ? 1 : 0,
-        created_at: product.updatedAt, updated_at: product.updatedAt,
+        created_at: product.createdAt || product.updatedAt, updated_at: product.updatedAt,
       });
     }
   }
@@ -6444,6 +6444,8 @@ export class LiveFirestoreDataService {
         productSku: adjustment.productSku,
         type: adjustment.type,
         quantityDelta: adjustment.quantityDelta,
+        previousQuantity: adjustment.previousQuantity,
+        newQuantity: adjustment.newQuantity,
         reason: adjustment.reason,
         performedByUserId: adjustment.performedByUserId,
         performedByName: adjustment.performedByName,

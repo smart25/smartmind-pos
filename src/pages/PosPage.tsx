@@ -2136,18 +2136,18 @@ export const PosPage: React.FC<PosPageProps> = ({
   ).length;
 
   return (
-    <div className="p-3 sm:p-4 lg:p-6 max-w-[1440px] mx-auto space-y-3 sm:space-y-4 pb-24 lg:pb-6">
+    <div className="p-2.5 sm:p-3.5 lg:p-4 max-w-[1440px] mx-auto space-y-2.5 sm:space-y-3 pb-24 lg:pb-4">
       {/* Multi-Customer POS Session Tabs Bar */}
       <section
-        aria-label="Customer Sale Tabs"
-        className="bg-white rounded-xl border border-slate-200 p-3.5 space-y-2.5"
+        aria-label="Sales Tabs"
+        className="bg-white rounded-xl border border-slate-200 p-2.5 space-y-2"
       >
         {/* Top Row: Session Summary & Always-Visible + New Tab / Hold Controls */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-slate-100">
           <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
             <Users className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
             <span className="font-semibold text-slate-900 whitespace-nowrap">
-              Customer Checkout Tabs
+              Sales Tabs
             </span>
             <span aria-hidden="true" className="text-slate-300">
               ·
@@ -2208,21 +2208,21 @@ export const PosPage: React.FC<PosPageProps> = ({
             <button
               type="button"
               onClick={handleOpenNewTab}
-              aria-label="Open new customer tab"
-              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              aria-label="Open new sales tab"
+              className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5 shrink-0" />
-              <span>{isTableTabsEnabled ? 'Quick Tab' : 'New Customer Tab'}</span>
+              <span>{isTableTabsEnabled ? 'Quick Tab' : 'New Sales Tab'}</span>
             </button>
           </div>
         </div>
 
-        {/* Bottom Row: Interactive Customer Tabs Strip + Inline (+) Button */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+        {/* Bottom Row: Interactive Sales Tabs Strip + Inline (+) Button */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
           <div
             role="tablist"
-            aria-label="Active customer checkout tabs"
-            className="flex items-center gap-2"
+            aria-label="Active sales tabs"
+            className="flex items-center gap-1.5"
           >
             {tabs.map((tab) => {
               const isSelected = tab.id === activeTab.id;
@@ -2421,16 +2421,16 @@ export const PosPage: React.FC<PosPageProps> = ({
         </button>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* Left 7 Columns: Catalogue Search, Barcode Input, Category Filters & Product Grid */}
         <div
-          className={`lg:col-span-7 xl:col-span-8 space-y-4 ${
+          className={`lg:col-span-7 xl:col-span-8 space-y-2.5 ${
             mobileActivePanel === 'catalogue' ? 'block' : 'hidden lg:block'
           }`}
         >
           {/* Search & Barcode Scanner Bar */}
-          <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+          <div className="bg-white rounded-xl border border-slate-200 p-2.5 sm:p-3 space-y-2">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-2">
               {/* Product Search */}
               <div className="md:col-span-6 relative">
                 <label htmlFor="pos-product-search" className="sr-only">
@@ -2489,9 +2489,9 @@ export const PosPage: React.FC<PosPageProps> = ({
             </div>
 
             {/* Quick Barcode Trigger Strip & Feedback */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
-              <div className="flex flex-wrap items-center gap-1.5 text-slate-500">
-                <span>Quick Barcodes ({shop.code}):</span>
+            <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-slate-100 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1 text-slate-500">
+                <span>Quick Barcodes:</span>
                 {shopProducts.slice(0, 3).map((prod) => (
                   <button
                     key={prod.id}
@@ -2499,7 +2499,7 @@ export const PosPage: React.FC<PosPageProps> = ({
                     onClick={() => {
                       processScannedBarcode(prod.barcode);
                     }}
-                    className="font-mono text-xs px-2 py-0.5 rounded bg-slate-100 hover:bg-emerald-50 hover:text-emerald-800 text-slate-700 transition-colors cursor-pointer"
+                    className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-slate-100 hover:bg-emerald-50 hover:text-emerald-800 text-slate-700 transition-colors cursor-pointer"
                   >
                     {prod.barcode}
                   </button>
@@ -2580,7 +2580,7 @@ export const PosPage: React.FC<PosPageProps> = ({
                   role="tab"
                   aria-selected={selectedCategoryId === cat.id}
                   onClick={() => setSelectedCategoryId(cat.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     selectedCategoryId === cat.id
                       ? 'bg-emerald-600 text-white'
                       : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
@@ -2594,7 +2594,7 @@ export const PosPage: React.FC<PosPageProps> = ({
 
           {/* Product Catalogue Grid / Table */}
           {filteredProducts.length === 0 ? (
-            <div className="bg-white rounded-xl border border-slate-200 p-10 text-center">
+            <div className="bg-white rounded-xl border border-slate-200 p-8 text-center">
               <p className="text-sm font-semibold text-slate-800">
                 No matching products in {shop.name}
               </p>
@@ -2607,13 +2607,13 @@ export const PosPage: React.FC<PosPageProps> = ({
                   setSearchQuery('');
                   setSelectedCategoryId('all');
                 }}
-                className="mt-4 px-3.5 py-2 bg-slate-900 text-white text-xs font-semibold rounded-lg"
+                className="mt-3 px-3.5 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-lg"
               >
                 Reset Filters
               </button>
             </div>
           ) : viewMode === 'grid' ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-3 2xl:grid-cols-4 gap-2.5">
               {filteredProducts.map((product) => {
                 const inCartQty =
                   cart.find((c) => c.product.id === product.id)?.quantity ?? 0;
@@ -2627,43 +2627,46 @@ export const PosPage: React.FC<PosPageProps> = ({
                 return (
                   <div
                     key={product.id}
-                    className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col justify-between hover:border-emerald-600/60 transition-colors"
+                    className="bg-white rounded-lg border border-slate-200 p-2.5 flex flex-col justify-between hover:border-emerald-600/60 transition-colors"
                   >
                     <div>
-                      <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
-                        <span className="font-mono whitespace-nowrap">
+                      <div className="flex items-center justify-between gap-1.5 text-[10px] text-slate-500">
+                        <span className="font-mono truncate">
                           {product.sku}
                         </span>
                         <span
-                          className={`font-mono tabular-nums font-medium whitespace-nowrap ${
+                          className={`font-mono tabular-nums font-semibold whitespace-nowrap ${
                             isLowStock ? 'text-amber-700' : 'text-slate-600'
                           }`}
                         >
-                          Stock: {product.stockQuantity} {product.unit}s
+                          {product.stockQuantity} {product.unit}s
                         </span>
                       </div>
 
-                      <h3 className="text-sm font-display font-bold text-slate-900 mt-1.5 line-clamp-2">
+                      <h3
+                        title={product.name}
+                        className="text-xs font-bold text-slate-900 mt-1 line-clamp-1 leading-snug"
+                      >
                         {product.name}
                       </h3>
-                      <p className="text-xs text-slate-500 mt-1">
-                        {product.categoryName} · Barcode: {product.barcode}
+                      <p className="text-[10px] text-slate-500 mt-0.5 truncate">
+                        {product.categoryName}
                         {heldInOtherTabsQty > 0 && (
                           <span className="text-amber-700 font-medium">
                             {' '}
-                            · {heldInOtherTabsQty} held in other tab
+                            · {heldInOtherTabsQty} held
                           </span>
                         )}
                       </p>
                     </div>
 
-                    <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-                      <div>
-                        <p className="text-base font-display font-bold font-mono tabular-nums text-slate-900">
+                    <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between gap-1.5">
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold tabular-nums text-slate-900 truncate">
                           {formatCurrency(product.sellingPrice, symbol)}
                         </p>
                         {product.taxExempt && (
-                          <span className="text-xs text-emerald-700">
+                          <span className="text-[10px] text-emerald-700 block leading-none">
                             Tax Exempt
                           </span>
                         )}
@@ -2676,9 +2679,9 @@ export const PosPage: React.FC<PosPageProps> = ({
                         }
                         onClick={() => handleAddToCart(product)}
                         aria-label={`Add ${product.name} to cart`}
-                        className="px-3.5 py-2 min-h-[44px] rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                        className="px-2.5 py-1.5 min-h-[32px] rounded-md bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                       >
-                        <Plus className="w-3.5 h-3.5" />
+                        <Plus className="w-3 h-3" />
                         <span>Add</span>
                       </button>
                     </div>

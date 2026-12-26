@@ -4152,6 +4152,7 @@ useEffect(() => {
       );
       if (!existingProduct) return undefined;
 
+      const nowFormatted = formatPosTimestamp();
       const updatedProduct: Product = {
         ...existingProduct,
         name: input.name.trim(),
@@ -4166,7 +4167,7 @@ useEffect(() => {
         reorderLevel: input.reorderLevel,
         hasExpiry: Boolean(input.hasExpiry),
         expiryDate: input.hasExpiry && input.expiryDate ? input.expiryDate.trim() : null,
-        updatedAt: formatPosTimestamp(),
+        updatedAt: nowFormatted,
       };
 
       setProducts((prev) =>
@@ -4176,6 +4177,55 @@ useEffect(() => {
             : p
         )
       );
+
+      // Record price change audit event when cost or selling price changes
+      if (
+        existingProduct.costPrice !== updatedProduct.costPrice ||
+        existingProduct.sellingPrice !== updatedProduct.sellingPrice
+      ) {
+        const changes: string[] = [];
+        if (existingProduct.costPrice !== updatedProduct.costPrice) {
+          changes.push(
+            `Cost price changed: ${formatCurrency(existingProduct.costPrice, activeBusiness.currencySymbol)} -> ${formatCurrency(updatedProduct.costPrice, activeBusiness.currencySymbol)}`
+          );
+        }
+        if (existingProduct.sellingPrice !== updatedProduct.sellingPrice) {
+          changes.push(
+            `Selling price changed: ${formatCurrency(existingProduct.sellingPrice, activeBusiness.currencySymbol)} -> ${formatCurrency(updatedProduct.sellingPrice, activeBusiness.currencySymbol)}`
+          );
+        }
+        const priceAdj: StockAdjustment = {
+          id: `adj-price-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          shopId: activeShop.id,
+          businessId: activeBusiness.id,
+          productId: updatedProduct.id,
+          productName: updatedProduct.name,
+          productSku: updatedProduct.sku,
+          type: 'audit_correction',
+          quantityDelta: 0,
+          previousQuantity: existingProduct.stockQuantity,
+          newQuantity: existingProduct.stockQuantity,
+          reason: changes.join(' · '),
+          performedByUserId: currentUser.id,
+          performedByName: currentUser.fullName,
+          createdAt: nowFormatted,
+          syncStatus: dataMode === 'demo' ? 'synced_demo' : 'synced',
+        };
+        setStockAdjustments((prev) => [priceAdj, ...prev]);
+
+        if (dataMode !== 'demo' && hasPermission(currentUser, 'adjust_inventory')) {
+          liveDataService
+            .persistInventoryMovement(
+              priceAdj,
+              isPlatformSupportMode && activeSupportSession
+                ? activeSupportSession.supportSessionId
+                : undefined
+            )
+            .catch(() => {
+              // Non-blocking audit log write
+            });
+        }
+      }
 
       if (dataMode !== 'demo') {
         liveDataService.persistLiveProduct(updatedProduct, {
@@ -4193,6 +4243,7 @@ useEffect(() => {
       }
       return updatedProduct;
     } else {
+      const nowFormatted = formatPosTimestamp();
       const newProduct: Product = {
         id: generateUniqueProductId(products, activeShop.id),
         shopId: activeShop.id,
@@ -4210,9 +4261,47 @@ useEffect(() => {
         hasExpiry: Boolean(input.hasExpiry),
         expiryDate: input.hasExpiry && input.expiryDate ? input.expiryDate.trim() : null,
         isActive: true,
-        updatedAt: formatPosTimestamp(),
+        createdAt: nowFormatted,
+        updatedAt: nowFormatted,
       };
       setProducts((prev) => [newProduct, ...prev]);
+
+      // Record opening creation audit event
+      const initialQty = Math.max(0, Math.floor(newProduct.stockQuantity || 0));
+      const creationAdj: StockAdjustment = {
+        id: `adj-create-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        shopId: activeShop.id,
+        businessId: activeBusiness.id,
+        productId: newProduct.id,
+        productName: newProduct.name,
+        productSku: newProduct.sku,
+        type: 'add_stock',
+        quantityDelta: initialQty,
+        previousQuantity: 0,
+        newQuantity: initialQty,
+        reason:
+          initialQty > 0
+            ? `Product created with ${initialQty} ${newProduct.unit} initial stock`
+            : 'Product created in catalogue',
+        performedByUserId: currentUser.id,
+        performedByName: currentUser.fullName,
+        createdAt: nowFormatted,
+        syncStatus: dataMode === 'demo' ? 'synced_demo' : 'synced',
+      };
+      setStockAdjustments((prev) => [creationAdj, ...prev]);
+
+      if (dataMode !== 'demo' && hasPermission(currentUser, 'adjust_inventory')) {
+        liveDataService
+          .persistInventoryMovement(
+            creationAdj,
+            isPlatformSupportMode && activeSupportSession
+              ? activeSupportSession.supportSessionId
+              : undefined
+          )
+          .catch(() => {
+            // Non-blocking audit log write
+          });
+      }
 
       if (dataMode !== 'demo') {
         liveDataService.persistLiveProduct(newProduct, {
@@ -6332,6 +6421,7 @@ useEffect(() => {
                 shopProducts={activeShopProducts}
                 shopSales={activeShopSales}
                 shopAdjustments={activeShopAdjustments}
+                shopTransfers={transfers}
                 onSaveProduct={handleSaveProduct}
                 onDeleteProduct={handleDeleteProduct}
                 onRecordStockAdjustment={handleRecordStockAdjustment}
