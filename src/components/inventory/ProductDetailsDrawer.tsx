@@ -48,8 +48,15 @@ interface ProductDetailsDrawerProps {
 }
 
 type DrawerTab = 'info' | 'pricing' | 'history';
+type HistoryCategoryFilter = 'all' | 'sold' | 'restocked' | 'damaged';
 
 const EVENTS_PER_PAGE = 10;
+
+function formatUnitPlural(unit: string | undefined, qty: number): string {
+  const clean = (unit || 'Unit').trim() || 'Unit';
+  if (Math.abs(qty) === 1) return clean;
+  return clean.toLowerCase().endsWith('s') ? clean : `${clean}s`;
+}
 
 export const ProductDetailsDrawer: React.FC<ProductDetailsDrawerProps> = ({
   product,
@@ -66,13 +73,19 @@ export const ProductDetailsDrawer: React.FC<ProductDetailsDrawerProps> = ({
   const [activeTab, setActiveTab] = useState<DrawerTab>('info');
   const [historyPeriod, setHistoryPeriod] =
     useState<ProductHistoryPeriod>('all');
+  const [historyCategory, setHistoryCategory] =
+    useState<HistoryCategoryFilter>('all');
   const [page, setPage] = useState(1);
 
   const todayYmd = getTodayYmd();
 
   useEffect(() => {
+    setHistoryCategory('all');
+  }, [product.id]);
+
+  useEffect(() => {
     setPage(1);
-  }, [product.id, historyPeriod]);
+  }, [product.id, historyPeriod, historyCategory]);
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
@@ -106,12 +119,31 @@ export const ProductDetailsDrawer: React.FC<ProductDetailsDrawerProps> = ({
     ]
   );
 
+  const filteredEvents = useMemo(() => {
+    if (historyCategory === 'sold') {
+      return history.events.filter((ev) => ev.kind === 'sale');
+    }
+    if (historyCategory === 'restocked') {
+      return history.events.filter(
+        (ev) =>
+          ev.kind === 'restock' ||
+          ev.kind === 'add_stock' ||
+          ev.kind === 'created' ||
+          ev.kind === 'transfer_in'
+      );
+    }
+    if (historyCategory === 'damaged') {
+      return history.events.filter((ev) => ev.kind === 'damage_spoilage');
+    }
+    return history.events;
+  }, [history.events, historyCategory]);
+
   const totalPages = Math.max(
     1,
-    Math.ceil(history.events.length / EVENTS_PER_PAGE)
+    Math.ceil(filteredEvents.length / EVENTS_PER_PAGE)
   );
   const currentPage = Math.min(page, totalPages);
-  const pagedEvents = history.events.slice(
+  const pagedEvents = filteredEvents.slice(
     (currentPage - 1) * EVENTS_PER_PAGE,
     currentPage * EVENTS_PER_PAGE
   );
@@ -388,8 +420,7 @@ export const ProductDetailsDrawer: React.FC<ProductDetailsDrawerProps> = ({
                       isLowStock ? 'text-amber-900' : 'text-emerald-900'
                     }`}
                   >
-                    {product.stockQuantity} {product.unit}
-                    {product.stockQuantity === 1 ? '' : 's'}
+                    {product.stockQuantity} {formatUnitPlural(product.unit, product.stockQuantity)}
                   </p>
                   <p className="text-[11px] text-slate-600 mt-0.5">
                     {isLowStock
@@ -505,9 +536,22 @@ export const ProductDetailsDrawer: React.FC<ProductDetailsDrawerProps> = ({
                 </div>
               </div>
 
-              {/* 3 Summary Pills */}
+              {/* 3 Clickable Summary Filter Cards */}
               <div className="grid grid-cols-3 gap-2 text-xs">
-                <div className="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200">
+                <button
+                  type="button"
+                  aria-pressed={historyCategory === 'sold'}
+                  onClick={() =>
+                    setHistoryCategory((prev) =>
+                      prev === 'sold' ? 'all' : 'sold'
+                    )
+                  }
+                  className={`p-2.5 rounded-xl bg-indigo-50 border text-left transition-all cursor-pointer ${
+                    historyCategory === 'sold'
+                      ? 'border-indigo-400 ring-2 ring-indigo-500'
+                      : 'border-indigo-200 hover:border-indigo-300'
+                  }`}
+                >
                   <span className="text-[10px] font-semibold uppercase text-indigo-700 block">
                     Total Sold
                   </span>
@@ -517,9 +561,22 @@ export const ProductDetailsDrawer: React.FC<ProductDetailsDrawerProps> = ({
                   <span className="text-[10px] text-indigo-700 tabular-nums truncate block">
                     {formatCurrency(history.totalSalesValue, currencySymbol)}
                   </span>
-                </div>
+                </button>
 
-                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200">
+                <button
+                  type="button"
+                  aria-pressed={historyCategory === 'restocked'}
+                  onClick={() =>
+                    setHistoryCategory((prev) =>
+                      prev === 'restocked' ? 'all' : 'restocked'
+                    )
+                  }
+                  className={`p-2.5 rounded-xl bg-emerald-50 border text-left transition-all cursor-pointer ${
+                    historyCategory === 'restocked'
+                      ? 'border-emerald-400 ring-2 ring-emerald-500'
+                      : 'border-emerald-200 hover:border-emerald-300'
+                  }`}
+                >
                   <span className="text-[10px] font-semibold uppercase text-emerald-700 block">
                     Added / Restocked
                   </span>
@@ -527,11 +584,24 @@ export const ProductDetailsDrawer: React.FC<ProductDetailsDrawerProps> = ({
                     +{history.unitsRestocked}
                   </p>
                   <span className="text-[10px] text-emerald-700 block truncate">
-                    {product.unit}s in
+                    {formatUnitPlural(product.unit, history.unitsRestocked)} in
                   </span>
-                </div>
+                </button>
 
-                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200">
+                <button
+                  type="button"
+                  aria-pressed={historyCategory === 'damaged'}
+                  onClick={() =>
+                    setHistoryCategory((prev) =>
+                      prev === 'damaged' ? 'all' : 'damaged'
+                    )
+                  }
+                  className={`p-2.5 rounded-xl bg-rose-50 border text-left transition-all cursor-pointer ${
+                    historyCategory === 'damaged'
+                      ? 'border-rose-400 ring-2 ring-rose-500'
+                      : 'border-rose-200 hover:border-rose-300'
+                  }`}
+                >
                   <span className="text-[10px] font-semibold uppercase text-rose-700 block">
                     Damaged / Lost
                   </span>
@@ -541,19 +611,56 @@ export const ProductDetailsDrawer: React.FC<ProductDetailsDrawerProps> = ({
                   <span className="text-[10px] text-rose-700 tabular-nums truncate block">
                     {formatCurrency(history.damagedValue, currencySymbol)}
                   </span>
-                </div>
+                </button>
               </div>
+
+              {/* Active Category Filter Indicator */}
+              {historyCategory !== 'all' && (
+                <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-slate-100 border border-slate-200 text-xs">
+                  <span className="font-medium text-slate-700">
+                    Showing:{' '}
+                    <strong className="text-slate-900">
+                      {historyCategory === 'sold'
+                        ? 'Total Sold'
+                        : historyCategory === 'restocked'
+                        ? 'Added / Restocked'
+                        : 'Damaged / Lost'}
+                    </strong>{' '}
+                    ({filteredEvents.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setHistoryCategory('all')}
+                    className="text-emerald-700 hover:text-emerald-900 font-semibold cursor-pointer"
+                  >
+                    Show All
+                  </button>
+                </div>
+              )}
 
               {/* Timeline List */}
               {pagedEvents.length === 0 ? (
                 <div className="p-8 rounded-xl border border-dashed border-slate-200 text-center">
                   <History className="w-7 h-7 text-slate-300 mx-auto mb-2" />
                   <p className="text-xs font-semibold text-slate-700">
-                    No activity recorded for this period.
+                    {historyCategory === 'all'
+                      ? 'No activity recorded for this period.'
+                      : 'No matching entries for this filter.'}
                   </p>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    Switch to &quot;All Time&quot; to inspect full product history.
+                    {historyCategory === 'all'
+                      ? 'Switch to "All Time" to inspect full product history.'
+                      : 'Clear the filter to view all product activity.'}
                   </p>
+                  {historyCategory !== 'all' && (
+                    <button
+                      type="button"
+                      onClick={() => setHistoryCategory('all')}
+                      className="mt-3 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Show All
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white overflow-hidden">
@@ -603,7 +710,7 @@ export const ProductDetailsDrawer: React.FC<ProductDetailsDrawerProps> = ({
               {totalPages > 1 && (
                 <div className="flex items-center justify-between text-xs pt-1">
                   <span className="text-slate-500">
-                    Page {currentPage} of {totalPages} ({history.events.length}{' '}
+                    Page {currentPage} of {totalPages} ({filteredEvents.length}{' '}
                     events)
                   </span>
                   <div className="inline-flex items-center gap-1">
