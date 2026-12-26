@@ -223,7 +223,7 @@ export const PosPage: React.FC<PosPageProps> = ({
       const parsed: PersistedPosDraft = JSON.parse(raw);
 
       // INDEPENDENT USER & NEW DAY REVERT CHECK:
-      // If the draft belongs to a different day or a different user, discard it and revert to Customer #1
+      // If the draft belongs to a different day or a different user, discard it and revert to Sales Tab 1
       if (
         parsed.date &&
         (parsed.date !== todayYmd || (parsed.userId && parsed.userId !== currentUser.id))
@@ -241,16 +241,22 @@ export const PosPage: React.FC<PosPageProps> = ({
       }
 
       if (Array.isArray(parsed.tabs) && parsed.tabs.length > 0) {
-        const validActiveId = parsed.tabs.some(
+        const normalizedTabs = parsed.tabs.map((t) => ({
+          ...t,
+          label: /^Customer #(\d+)$/.test(t.label)
+            ? t.label.replace(/^Customer #(\d+)$/, 'Sales Tab $1')
+            : t.label,
+        }));
+        const validActiveId = normalizedTabs.some(
           (t) => t.id === parsed.activeTabId
         )
           ? (parsed.activeTabId as string)
-          : parsed.tabs[0].id;
+          : normalizedTabs[0].id;
         return {
           searchQuery: parsed.searchQuery ?? '',
           selectedCategoryId: parsed.selectedCategoryId ?? 'all',
           viewMode: parsed.viewMode ?? ('grid' as const),
-          tabs: parsed.tabs,
+          tabs: normalizedTabs,
           activeTabId: validActiveId,
           activePaymentModal: parsed.activePaymentModal ?? null,
         };
@@ -2565,7 +2571,7 @@ export const PosPage: React.FC<PosPageProps> = ({
                 role="tab"
                 aria-selected={selectedCategoryId === 'all'}
                 onClick={() => setSelectedCategoryId('all')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   selectedCategoryId === 'all'
                     ? 'bg-emerald-600 text-white'
                     : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
@@ -2580,7 +2586,7 @@ export const PosPage: React.FC<PosPageProps> = ({
                   role="tab"
                   aria-selected={selectedCategoryId === cat.id}
                   onClick={() => setSelectedCategoryId(cat.id)}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     selectedCategoryId === cat.id
                       ? 'bg-emerald-600 text-white'
                       : 'bg-slate-100 text-slate-700 hover:bg-slate-200'

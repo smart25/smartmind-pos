@@ -2484,7 +2484,7 @@ export function createPosCustomerTab(
       ? options.tableIdentifier.trim()
       : options.customLabel && options.customLabel.trim()
       ? options.customLabel.trim()
-      : `Customer #${nextNumber}`;
+      : `Sales Tab ${nextNumber}`;
 
   const now = new Date();
   const hours = now.getHours();

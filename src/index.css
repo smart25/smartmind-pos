@@ -7,6 +7,11 @@
 }
 
 @layer base {
+  html {
+    font-size: 14px;
+    font-family: var(--font-sans);
+  }
+
   body {
     font-family: var(--font-sans);
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
