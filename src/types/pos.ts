@@ -515,11 +515,16 @@ export interface InvoiceLineItem {
   lineTotal: number;
 }
 
+export type InvoiceDocumentType = 'commercial' | 'proforma';
+
 export interface Invoice {
   id: string;
   shopId: string;
   businessId: string;
   invoiceNumber: string;
+  documentType?: InvoiceDocumentType;
+  stockDeducted?: boolean;
+  convertedFromProformaNumber?: string;
   issueDate: string;
   dueDate: string;
 

@@ -116,10 +116,11 @@ export async function downloadInvoicePdf(
   );
 
   // Invoice Title & Number
+  const isProforma = invoice.documentType === 'proforma';
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(18);
+  doc.setFontSize(isProforma ? 15 : 18);
   doc.setTextColor(darkSlate[0], darkSlate[1], darkSlate[2]);
-  doc.text('INVOICE', pageWidth - margin, y + 6, { align: 'right' });
+  doc.text(isProforma ? 'PROFORMA INVOICE' : 'INVOICE', pageWidth - margin, y + 6, { align: 'right' });
 
   doc.setFontSize(9.5);
   doc.setFont('helvetica', 'bold');
@@ -127,11 +128,16 @@ export async function downloadInvoicePdf(
   doc.text(invoice.invoiceNumber, pageWidth - margin, y + 11.5, { align: 'right' });
 
   // Status Badge
-  const formattedStatus = invoice.status.replace('_', ' ').toUpperCase();
+  const formattedStatus = isProforma
+    ? 'PROFORMA'
+    : invoice.status.replace('_', ' ').toUpperCase();
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8);
 
-  if (invoice.status === 'paid') {
+  if (isProforma) {
+    doc.setFillColor(224, 231, 255); // Indigo
+    doc.setTextColor(55, 48, 163);
+  } else if (invoice.status === 'paid') {
     doc.setFillColor(209, 250, 229); // Emerald
     doc.setTextColor(6, 95, 70);
   } else if (invoice.status === 'partially_paid') {

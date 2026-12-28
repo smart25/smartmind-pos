@@ -68,6 +68,11 @@ import {
   reconcileShopInvoicesToDebtBook,
 } from './utils/invoiceDebtReconciliation';
 import {
+  computeInvoiceStockDeductions,
+  convertProformaToCommercialInvoice,
+  isProformaInvoice,
+} from './utils/invoiceStockAndProforma';
+import {
   getBusinessSubscription,
   subscribeToBusinessSubscription,
   subscribeToPlatformBillingSettings,
@@ -5324,6 +5329,39 @@ useEffect(() => {
       throw new Error('No active shop selected');
     }
     const nowFormatted = formatPosTimestamp();
+    const isProforma = invoiceData.documentType === 'proforma';
+
+    // PROFORMA INVOICE (QUOTE ONLY): Zero stock deduction & zero Debt Book posting
+    if (isProforma) {
+      const proformaInvoice: Invoice = {
+        ...invoiceData,
+        id: generateUniqueInvoiceId(invoices, activeShop.id),
+        documentType: 'proforma',
+        stockDeducted: false,
+        customerId:
+          invoiceData.customerId && invoiceData.customerId !== 'none'
+            ? invoiceData.customerId
+            : undefined,
+        amountPaid: 0,
+        balanceRemaining: invoiceData.totalAmount,
+        status: 'draft',
+        payments: [],
+        createdAt: nowFormatted,
+        updatedAt: nowFormatted,
+      };
+      setInvoices((prev) => [proformaInvoice, ...prev]);
+
+      if (dataMode !== 'demo' && liveDataService) {
+        void liveDataService.saveShopInvoice(
+          activeBusiness.id,
+          activeShop.id,
+          proformaInvoice
+        );
+      }
+
+      return proformaInvoice;
+    }
+
     const initialPaid = invoiceData.amountPaid || 0;
     const initialBalance = Math.max(0, invoiceData.totalAmount - initialPaid);
     let initialStatus: InvoiceStatus = invoiceData.status || 'unpaid';
@@ -5366,6 +5404,8 @@ useEffect(() => {
     const newInvoice: Invoice = {
       ...invoiceData,
       id: generateUniqueInvoiceId(invoices, activeShop.id),
+      documentType: 'commercial',
+      stockDeducted: true,
       customerId: targetCustomerId !== 'none' ? targetCustomerId : undefined,
       amountPaid: initialPaid,
       balanceRemaining: initialBalance,
@@ -5375,6 +5415,54 @@ useEffect(() => {
       updatedAt: nowFormatted,
     };
     setInvoices((prev) => [newInvoice, ...prev]);
+
+    // Option A: Deduct stock immediately ONCE when a Commercial Invoice is issued
+    const { updatedProducts: invUpdatedProducts, adjustments: invAdjustments } =
+      computeInvoiceStockDeductions({
+        invoice: { ...newInvoice, stockDeducted: false },
+        shopProducts: activeShopProducts,
+        actor: currentUser,
+        timestampIso: nowFormatted,
+        syncStatus: dataMode === 'demo' ? 'synced_demo' : 'synced',
+      });
+
+    if (invUpdatedProducts.length > 0) {
+      const updatedMap = new Map(invUpdatedProducts.map((p) => [p.id, p]));
+      setProducts((prev) => prev.map((p) => updatedMap.get(p.id) ?? p));
+    }
+    if (invAdjustments.length > 0) {
+      setStockAdjustments((prev) => [...invAdjustments, ...prev]);
+    }
+
+    if (dataMode !== 'demo' && liveDataService) {
+      const supportSessionId =
+        isPlatformSupportMode && activeSupportSession
+          ? activeSupportSession.supportSessionId
+          : undefined;
+      for (const updatedProd of invUpdatedProducts) {
+        liveDataService
+          .persistLiveProduct(updatedProd, {
+            operationType: 'update',
+            ...(supportSessionId ? { supportSessionId } : {}),
+          })
+          .catch((err) => {
+            setLiveErrorMessage(
+              err instanceof Error
+                ? err.message
+                : 'Failed to deduct invoice stock in Cloud Firestore.'
+            );
+          });
+      }
+      if (hasPermission(currentUser, 'adjust_inventory')) {
+        for (const adj of invAdjustments) {
+          liveDataService
+            .persistInventoryMovement(adj, supportSessionId)
+            .catch(() => {
+              // Non-blocking audit log write
+            });
+        }
+      }
+    }
 
     // Record credit and initial deposit transactions in Customer Debt Book
     if (targetCustomerId && targetCustomerId !== 'none') {
@@ -5406,6 +5494,142 @@ useEffect(() => {
     }
 
     return newInvoice;
+  };
+
+  const handleConvertProformaToCommercial = (proformaId: string): Invoice | null => {
+    if (!activeShop) return null;
+    const proforma = invoices.find(
+      (i) => i.id === proformaId && i.shopId === activeShop.id
+    );
+    if (!proforma || !isProformaInvoice(proforma)) return null;
+
+    const nowFormatted = formatPosTimestamp();
+    const todayYmd = getTodayYmd();
+    const commercialCount = activeShopInvoices.filter(
+      (i) => !isProformaInvoice(i)
+    ).length;
+    const newInvoiceNumber = `INV-${activeShop.code.split('-')[0]}-${todayYmd.replace(/-/g, '')}-${String(
+      commercialCount + 1
+    ).padStart(3, '0')}`;
+
+    const commercialInvoice = convertProformaToCommercialInvoice({
+      proforma,
+      newInvoiceNumber,
+      timestampIso: nowFormatted,
+    });
+
+    // Resolve or auto-register Debt Book customer
+    let targetCustomerId = commercialInvoice.customerId;
+    let resolvedCustomerOverride: DebtCustomer | undefined;
+    if (!targetCustomerId || targetCustomerId === 'none') {
+      const match = debtCustomers.find(
+        (c) =>
+          c.shopId === activeShop.id &&
+          c.businessId === activeBusiness.id &&
+          ((c.phone &&
+            commercialInvoice.customerPhone &&
+            c.phone.trim() === commercialInvoice.customerPhone.trim()) ||
+            (c.fullName &&
+              commercialInvoice.customerName &&
+              c.fullName.trim().toLowerCase() ===
+                commercialInvoice.customerName.trim().toLowerCase()))
+      );
+      if (match) {
+        targetCustomerId = match.id;
+        resolvedCustomerOverride = match;
+      } else if (
+        commercialInvoice.customerName?.trim() &&
+        commercialInvoice.customerPhone?.trim()
+      ) {
+        const newCust = handleAddDebtCustomer({
+          fullName: commercialInvoice.customerName.trim(),
+          phone: commercialInvoice.customerPhone.trim(),
+          creditLimitEnabled: false,
+          creditLimitAmount: 0,
+          notes: commercialInvoice.companyName?.trim()
+            ? `Company: ${commercialInvoice.companyName.trim()}`
+            : 'Registered from Invoicing workspace',
+        });
+        targetCustomerId = newCust.id;
+        resolvedCustomerOverride = newCust;
+      }
+    }
+
+    const finalInvoice: Invoice = {
+      ...commercialInvoice,
+      customerId: targetCustomerId && targetCustomerId !== 'none' ? targetCustomerId : undefined,
+    };
+
+    // Deduct stock immediately once on conversion
+    const { updatedProducts: invUpdatedProducts, adjustments: invAdjustments } =
+      computeInvoiceStockDeductions({
+        invoice: { ...finalInvoice, stockDeducted: false },
+        shopProducts: activeShopProducts,
+        actor: currentUser,
+        timestampIso: nowFormatted,
+        syncStatus: dataMode === 'demo' ? 'synced_demo' : 'synced',
+      });
+
+    setInvoices((prev) =>
+      prev.map((item) => (item.id === proformaId ? finalInvoice : item))
+    );
+    if (invUpdatedProducts.length > 0) {
+      const updatedMap = new Map(invUpdatedProducts.map((p) => [p.id, p]));
+      setProducts((prev) => prev.map((p) => updatedMap.get(p.id) ?? p));
+    }
+    if (invAdjustments.length > 0) {
+      setStockAdjustments((prev) => [...invAdjustments, ...prev]);
+    }
+
+    if (targetCustomerId && targetCustomerId !== 'none' && finalInvoice.totalAmount > 0) {
+      handleRecordDebtTransaction(
+        targetCustomerId,
+        'credit',
+        finalInvoice.totalAmount,
+        {
+          reference: finalInvoice.invoiceNumber,
+          notes: `Invoice ${finalInvoice.invoiceNumber} issued (converted from ${proforma.invoiceNumber})`,
+          customerOverride: resolvedCustomerOverride,
+        }
+      );
+    }
+
+    if (dataMode !== 'demo' && liveDataService) {
+      const supportSessionId =
+        isPlatformSupportMode && activeSupportSession
+          ? activeSupportSession.supportSessionId
+          : undefined;
+      void liveDataService.saveShopInvoice(
+        activeBusiness.id,
+        activeShop.id,
+        finalInvoice
+      );
+      for (const updatedProd of invUpdatedProducts) {
+        liveDataService
+          .persistLiveProduct(updatedProd, {
+            operationType: 'update',
+            ...(supportSessionId ? { supportSessionId } : {}),
+          })
+          .catch((err) => {
+            setLiveErrorMessage(
+              err instanceof Error
+                ? err.message
+                : 'Failed to deduct converted invoice stock in Cloud Firestore.'
+            );
+          });
+      }
+      if (hasPermission(currentUser, 'adjust_inventory')) {
+        for (const adj of invAdjustments) {
+          liveDataService
+            .persistInventoryMovement(adj, supportSessionId)
+            .catch(() => {
+              // Non-blocking audit log write
+            });
+        }
+      }
+    }
+
+    return finalInvoice;
   };
 
   const handleRecordInvoicePayment = (
@@ -6526,6 +6750,7 @@ useEffect(() => {
                 debtCustomers={activeShopDebtCustomers}
                 currentUser={currentUser}
                 onSaveInvoice={handleSaveInvoice}
+                onConvertProformaToCommercial={handleConvertProformaToCommercial}
                 onRecordInvoicePayment={handleRecordInvoicePayment}
                 onAddDebtCustomer={handleAddDebtCustomer}
               />

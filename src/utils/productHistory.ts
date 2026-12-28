@@ -132,6 +132,9 @@ export function buildProductHistory(params: {
     } else if (adj.type === 'return_in') {
       kind = 'return_in';
       title = `+${Math.abs(adj.quantityDelta)} ${unitLabel} Returned`;
+    } else if (/^Invoice /i.test(adj.reason || '')) {
+      kind = 'audit_correction';
+      title = `Issued via Invoice (-${Math.abs(adj.quantityDelta)} ${unitLabel})`;
     } else {
       kind = 'audit_correction';
       const sign = adj.quantityDelta > 0 ? '+' : '';

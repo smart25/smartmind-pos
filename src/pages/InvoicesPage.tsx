@@ -21,6 +21,7 @@ import {
   Business,
   DebtCustomer,
   Invoice,
+  InvoiceDocumentType,
   InvoiceLineItem,
   InvoicePaymentRecord,
   InvoiceStatus,
@@ -45,6 +46,7 @@ interface InvoicesPageProps {
   debtCustomers: DebtCustomer[];
   currentUser: User;
   onSaveInvoice: (invoice: Omit<Invoice, 'id' | 'createdAt' | 'updatedAt'>) => Invoice;
+  onConvertProformaToCommercial?: (proformaId: string) => Invoice | null;
   onRecordInvoicePayment: (
     invoiceId: string,
     amount: number,
@@ -57,6 +59,7 @@ interface InvoicesPageProps {
 
 interface InvoiceFormDraft {
   activeSubTab: 'overview' | 'create';
+  documentType?: InvoiceDocumentType;
   selectedCustomerId: string;
   showInlineAddCustomer: boolean;
   custName: string;
@@ -83,6 +86,7 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
   debtCustomers,
   currentUser,
   onSaveInvoice,
+  onConvertProformaToCommercial,
   onRecordInvoicePayment,
   onAddDebtCustomer,
 }) => {
@@ -105,10 +109,15 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
   const [activeSubTab, setActiveSubTab] = useState<'overview' | 'create'>(
     () => savedDraft?.activeSubTab ?? 'overview'
   );
+  const [documentType, setDocumentType] = useState<InvoiceDocumentType>(
+    () => savedDraft?.documentType ?? 'commercial'
+  );
 
   // Overview Filters State
   const [overviewSearchQuery, setOverviewSearchQuery] = useState<string>('');
-  const [overviewStatusFilter, setOverviewStatusFilter] = useState<'all' | InvoiceStatus>('all');
+  const [overviewStatusFilter, setOverviewStatusFilter] = useState<
+    'all' | 'proforma' | InvoiceStatus
+  >('all');
 
   // Preview / Printable Invoice Modal State
   const [previewInvoice, setPreviewInvoice] = useState<Invoice | null>(null);
@@ -180,6 +189,7 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
     try {
       const payload: InvoiceFormDraft = {
         activeSubTab,
+        documentType,
         selectedCustomerId,
         showInlineAddCustomer,
         custName,
@@ -206,6 +216,7 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
   }, [
     draftKey,
     activeSubTab,
+    documentType,
     selectedCustomerId,
     showInlineAddCustomer,
     custName,
@@ -242,8 +253,11 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
   const filteredInvoices = useMemo(() => {
     const q = overviewSearchQuery.trim().toLowerCase();
     return shopInvoices.filter((inv) => {
-      if (overviewStatusFilter !== 'all' && inv.status !== overviewStatusFilter) {
-        return false;
+      const isProforma = inv.documentType === 'proforma';
+      if (overviewStatusFilter === 'proforma') {
+        if (!isProforma) return false;
+      } else if (overviewStatusFilter !== 'all') {
+        if (isProforma || inv.status !== overviewStatusFilter) return false;
       }
       if (!q) return true;
       const matchInvNum = inv.invoiceNumber.toLowerCase().includes(q);
@@ -257,27 +271,44 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
     });
   }, [shopInvoices, overviewStatusFilter, overviewSearchQuery]);
 
-  // Overview KPI Summary
+  // Overview KPI Summary (excludes Proforma quotes so quotes don't inflate sales/debt)
   const metrics = useMemo(() => {
-    const totalAmount = shopInvoices.reduce((sum, inv) => sum + inv.totalAmount, 0);
-    const totalCollected = shopInvoices.reduce(
+    const commercialInvoices = shopInvoices.filter(
+      (inv) => inv.documentType !== 'proforma'
+    );
+    const proformaCount = shopInvoices.filter(
+      (inv) => inv.documentType === 'proforma'
+    ).length;
+
+    const totalAmount = commercialInvoices.reduce(
+      (sum, inv) => sum + inv.totalAmount,
+      0
+    );
+    const totalCollected = commercialInvoices.reduce(
       (sum, inv) => sum + (inv.amountPaid || 0),
       0
     );
-    const totalOutstanding = shopInvoices.reduce(
+    const totalOutstanding = commercialInvoices.reduce(
       (sum, inv) => sum + (inv.balanceRemaining ?? inv.totalAmount),
       0
     );
 
-    const paidCount = shopInvoices.filter((inv) => inv.status === 'paid').length;
-    const partialCount = shopInvoices.filter(
+    const paidCount = commercialInvoices.filter(
+      (inv) => inv.status === 'paid'
+    ).length;
+    const partialCount = commercialInvoices.filter(
       (inv) => inv.status === 'partially_paid'
     ).length;
-    const unpaidCount = shopInvoices.filter((inv) => inv.status === 'unpaid').length;
-    const overdueCount = shopInvoices.filter((inv) => inv.status === 'overdue').length;
+    const unpaidCount = commercialInvoices.filter(
+      (inv) => inv.status === 'unpaid'
+    ).length;
+    const overdueCount = commercialInvoices.filter(
+      (inv) => inv.status === 'overdue'
+    ).length;
 
     return {
-      totalCount: shopInvoices.length,
+      totalCount: commercialInvoices.length,
+      proformaCount,
       totalAmount,
       totalCollected,
       totalOutstanding,
@@ -476,14 +507,20 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
     dueDateObj.setDate(dueDateObj.getDate() + dueDays);
     const dueDateStr = dueDateObj.toISOString().split('T')[0];
 
+    const isProforma = documentType === 'proforma';
     const yearMonth = issueDate.replace(/-/g, '').slice(0, 8);
-    const countSeq = String(shopInvoices.length + 1).padStart(3, '0');
-    const invoiceNumber = `INV-${shop.code.split('-')[0]}-${yearMonth}-${countSeq}`;
+    const prefix = isProforma ? 'PRO' : 'INV';
+    const countSeq = String(
+      shopInvoices.filter((i) => (i.documentType === 'proforma') === isProforma).length + 1
+    ).padStart(3, '0');
+    const invoiceNumber = `${prefix}-${shop.code.split('-')[0]}-${yearMonth}-${countSeq}`;
 
     const createdInvoice = onSaveInvoice({
       shopId: shop.id,
       businessId: business.id,
       invoiceNumber,
+      documentType,
+      stockDeducted: false,
       issueDate,
       dueDate: dueDateStr,
       customerId: selectedCustomerId !== 'none' ? selectedCustomerId : undefined,
@@ -501,7 +538,7 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
       amountPaid: 0,
       balanceRemaining: invoiceCalculations.totalAmount,
       payments: [],
-      status: statusToSave,
+      status: isProforma ? 'draft' : statusToSave,
       notes: notes.trim() || undefined,
       paymentTerms: paymentTerms.trim() || undefined,
       createdByUserId: currentUser.id,
@@ -518,15 +555,37 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
     setCustAddress('');
     setDiscountPercent(0);
     setDiscountFixedAmount(0);
+    setDocumentType('commercial');
 
     setFormNotice(
-      `Invoice ${createdInvoice.invoiceNumber} successfully created for ${createdInvoice.customerName} (${formatCurrency(createdInvoice.totalAmount, symbol)}).`
+      isProforma
+        ? `Proforma Quote ${createdInvoice.invoiceNumber} created for ${createdInvoice.customerName} (${formatCurrency(createdInvoice.totalAmount, symbol)}). No stock or Debt Book balance was deducted.`
+        : `Invoice ${createdInvoice.invoiceNumber} issued for ${createdInvoice.customerName} (${formatCurrency(createdInvoice.totalAmount, symbol)}). Matching product stock deducted immediately.`
     );
-    setTimeout(() => setFormNotice(null), 5000);
+    setTimeout(() => setFormNotice(null), 6000);
 
     // Auto open preview modal for immediate print/PDF
     setPreviewInvoice(createdInvoice);
     setActiveSubTab('overview');
+  };
+
+  const handleConvertProforma = (inv: Invoice) => {
+    if (!onConvertProformaToCommercial) return;
+    const confirmed = window.confirm(
+      `Convert Proforma Quote ${inv.invoiceNumber} into a Commercial Invoice?\n\n` +
+        `• Stock quantities for all catalogue items will be deducted immediately.\n` +
+        `• ${formatCurrency(inv.totalAmount, symbol)} will be posted to ${inv.customerName}'s Debt Book.`
+    );
+    if (!confirmed) return;
+
+    const converted = onConvertProformaToCommercial(inv.id);
+    if (converted) {
+      setFormNotice(
+        `Converted ${inv.invoiceNumber} → Commercial Invoice ${converted.invoiceNumber}. Stock deducted and posted to Debt Book.`
+      );
+      setTimeout(() => setFormNotice(null), 6000);
+      setPreviewInvoice(converted);
+    }
   };
 
   // Open Payment Modal
@@ -785,11 +844,14 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
                   id="overview-status-select"
                   value={overviewStatusFilter}
                   onChange={(e) =>
-                    setOverviewStatusFilter(e.target.value as 'all' | InvoiceStatus)
+                    setOverviewStatusFilter(
+                      e.target.value as 'all' | 'proforma' | InvoiceStatus
+                    )
                   }
                   className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-700 focus:outline-hidden focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
                 >
-                  <option value="all">All Invoice Statuses ({shopInvoices.length})</option>
+                  <option value="all">All Documents ({shopInvoices.length})</option>
+                  <option value="proforma">Proforma Quotes ({metrics.proformaCount})</option>
                   <option value="unpaid">Unpaid / Due Only</option>
                   <option value="partially_paid">Partially Paid / Deposits Only</option>
                   <option value="paid">Paid Invoices Only</option>
@@ -846,10 +908,11 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
                     </tr>
                   ) : (
                     filteredInvoices.map((inv) => {
-                      const isPaid = inv.status === 'paid';
-                      const isPartial = inv.status === 'partially_paid';
-                      const isUnpaid = inv.status === 'unpaid';
-                      const isOverdue = inv.status === 'overdue';
+                      const isProforma = inv.documentType === 'proforma';
+                      const isPaid = !isProforma && inv.status === 'paid';
+                      const isPartial = !isProforma && inv.status === 'partially_paid';
+                      const isUnpaid = !isProforma && inv.status === 'unpaid';
+                      const isOverdue = !isProforma && inv.status === 'overdue';
                       const paidAmt = inv.amountPaid || 0;
                       const balRemaining =
                         inv.balanceRemaining ?? Math.max(0, inv.totalAmount - paidAmt);
@@ -857,10 +920,22 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
                       return (
                         <tr key={inv.id} className="hover:bg-slate-50/70 transition-colors">
                           <td className="py-3 px-4">
-                            <span className="font-mono font-bold text-slate-900 block">
-                              {inv.invoiceNumber}
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-mono font-bold text-slate-900">
+                                {inv.invoiceNumber}
+                              </span>
+                              {isProforma && (
+                                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                  PROFORMA
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-slate-400 text-[11px] block">
+                              {inv.issueDate}
+                              {inv.convertedFromProformaNumber
+                                ? ` · From ${inv.convertedFromProformaNumber}`
+                                : ''}
                             </span>
-                            <span className="text-slate-400 text-[11px]">{inv.issueDate}</span>
                           </td>
                           <td className="py-3 px-4">
                             <span className="font-semibold text-slate-900 block">
@@ -885,7 +960,11 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
                             <span className="font-bold text-slate-900 block">
                               {formatCurrency(inv.totalAmount, symbol)}
                             </span>
-                            {paidAmt > 0 && balRemaining > 0 ? (
+                            {isProforma ? (
+                              <span className="text-[10px] text-indigo-700 block font-medium">
+                                Quote Only (No Stock Deducted)
+                              </span>
+                            ) : paidAmt > 0 && balRemaining > 0 ? (
                               <span className="text-[10px] text-amber-700 block font-semibold">
                                 Paid: {formatCurrency(paidAmt, symbol)} · Due: {formatCurrency(balRemaining, symbol)}
                               </span>
@@ -902,7 +981,9 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
                           <td className="py-3 px-4 text-center">
                             <span
                               className={`px-2.5 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 ${
-                                isPaid
+                                isProforma
+                                  ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
+                                  : isPaid
                                   ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
                                   : isPartial
                                   ? 'bg-blue-50 text-blue-800 border border-blue-200'
@@ -917,21 +998,36 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
                               {isPartial && <Clock className="w-3 h-3 text-blue-600" />}
                               {isUnpaid && <Clock className="w-3 h-3" />}
                               {isOverdue && <AlertCircle className="w-3 h-3" />}
-                              <span className="capitalize">{inv.status.replace('_', ' ')}</span>
+                              <span className="capitalize">
+                                {isProforma ? 'Proforma' : inv.status.replace('_', ' ')}
+                              </span>
                             </span>
                           </td>
                           <td className="py-3 px-4 text-right">
                             <div className="inline-flex items-center justify-end gap-1.5">
-                              {balRemaining > 0 && (
+                              {isProforma && onConvertProformaToCommercial ? (
                                 <button
                                   type="button"
-                                  onClick={() => handleOpenPaymentModal(inv)}
-                                  className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold flex items-center gap-1 cursor-pointer transition-colors shadow-2xs"
-                                  title="Record Payment / Deposit"
+                                  onClick={() => handleConvertProforma(inv)}
+                                  className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold flex items-center gap-1 cursor-pointer transition-colors shadow-2xs"
+                                  title="Convert Proforma Quote to Commercial Invoice & Deduct Stock"
                                 >
-                                  <CreditCard className="w-3.5 h-3.5" />
-                                  <span>Record Payment</span>
+                                  <FilePlus className="w-3.5 h-3.5" />
+                                  <span>Convert to Invoice</span>
                                 </button>
+                              ) : (
+                                !isProforma &&
+                                balRemaining > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenPaymentModal(inv)}
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold flex items-center gap-1 cursor-pointer transition-colors shadow-2xs"
+                                    title="Record Payment / Deposit"
+                                  >
+                                    <CreditCard className="w-3.5 h-3.5" />
+                                    <span>Record Payment</span>
+                                  </button>
+                                )
                               )}
 
                               <button
@@ -978,6 +1074,57 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
           )}
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Document Type Selector: Commercial Invoice vs Proforma Quote */}
+            <div className="lg:col-span-12 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setDocumentType('commercial')}
+                className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                  documentType === 'commercial'
+                    ? 'bg-emerald-50 border-emerald-500 ring-2 ring-emerald-500/30'
+                    : 'bg-white border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-900">
+                    Commercial Invoice (INV-)
+                  </span>
+                  {documentType === 'commercial' && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-600 text-white">
+                      Selected
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-600 mt-1">
+                  Official sale — deducts stock immediately &amp; posts to customer&apos;s Debt Book.
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDocumentType('proforma')}
+                className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                  documentType === 'proforma'
+                    ? 'bg-indigo-50 border-indigo-500 ring-2 ring-indigo-500/30'
+                    : 'bg-white border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-900">
+                    Proforma Invoice / Quote (PRO-)
+                  </span>
+                  {documentType === 'proforma' && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-600 text-white">
+                      Selected
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-600 mt-1">
+                  Quotation only — does NOT deduct stock or charge Debt Book until converted.
+                </p>
+              </button>
+            </div>
+
             {/* Left Column (8 cols): Customer Selection & Product Search */}
             <div className="lg:col-span-8 space-y-6">
               {/* SECTION 1: CUSTOMER SELECTION */}
@@ -1513,20 +1660,35 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
                   <div className="space-y-2 pt-2">
                     <button
                       type="button"
-                      onClick={(e) => handleCreateInvoiceSubmit(e, 'unpaid')}
-                      className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-semibold rounded-lg flex items-center justify-center gap-2 cursor-pointer shadow-xs transition-colors"
+                      onClick={(e) =>
+                        handleCreateInvoiceSubmit(
+                          e,
+                          documentType === 'proforma' ? 'draft' : 'unpaid'
+                        )
+                      }
+                      className={`w-full py-3 text-white font-semibold rounded-lg flex items-center justify-center gap-2 cursor-pointer shadow-xs transition-colors ${
+                        documentType === 'proforma'
+                          ? 'bg-indigo-600 hover:bg-indigo-700'
+                          : 'bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800'
+                      }`}
                     >
                       <FilePlus className="w-4 h-4" />
-                      <span>Issue &amp; Send Invoice ({formatCurrency(invoiceCalculations.totalAmount, symbol)})</span>
+                      <span>
+                        {documentType === 'proforma'
+                          ? `Generate Proforma Quote (${formatCurrency(invoiceCalculations.totalAmount, symbol)})`
+                          : `Issue Commercial Invoice (${formatCurrency(invoiceCalculations.totalAmount, symbol)})`}
+                      </span>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={(e) => handleCreateInvoiceSubmit(e, 'draft')}
-                      className="w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-xs cursor-pointer transition-colors"
-                    >
-                      Save as Draft
-                    </button>
+                    {documentType === 'commercial' && (
+                      <button
+                        type="button"
+                        onClick={(e) => handleCreateInvoiceSubmit(e, 'draft')}
+                        className="w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-xs cursor-pointer transition-colors"
+                      >
+                        Save as Draft (Commercial)
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1748,7 +1910,9 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
                 </span>
                 <div>
                   <h2 className="text-base font-display font-bold text-slate-900">
-                    Official Tax Invoice
+                    {previewInvoice.documentType === 'proforma'
+                      ? 'Proforma Invoice (Quote)'
+                      : 'Official Tax Invoice'}
                   </h2>
                   <p className="text-xs text-slate-500 font-mono">
                     {previewInvoice.invoiceNumber}
@@ -1757,15 +1921,27 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
               </div>
 
               <div className="flex items-center gap-2">
-                {(previewInvoice.balanceRemaining ?? previewInvoice.totalAmount) > 0 && (
+                {previewInvoice.documentType === 'proforma' &&
+                onConvertProformaToCommercial ? (
                   <button
                     type="button"
-                    onClick={() => handleOpenPaymentModal(previewInvoice)}
-                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer shadow-xs"
+                    onClick={() => handleConvertProforma(previewInvoice)}
+                    className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer shadow-xs"
                   >
-                    <CreditCard className="w-3.5 h-3.5" />
-                    <span>Record Payment</span>
+                    <FilePlus className="w-3.5 h-3.5" />
+                    <span>Convert to Invoice</span>
                   </button>
+                ) : (
+                  (previewInvoice.balanceRemaining ?? previewInvoice.totalAmount) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenPaymentModal(previewInvoice)}
+                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer shadow-xs"
+                    >
+                      <CreditCard className="w-3.5 h-3.5" />
+                      <span>Record Payment</span>
+                    </button>
+                  )
                 )}
 
                 <button
@@ -1828,12 +2004,18 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
                 </div>
 
                 <div className="text-right space-y-1">
-                  <h1 className="text-xl font-display font-black text-slate-900 tracking-tight">INVOICE</h1>
+                  <h1 className="text-xl font-display font-black text-slate-900 tracking-tight">
+                    {previewInvoice.documentType === 'proforma'
+                      ? 'PROFORMA INVOICE'
+                      : 'INVOICE'}
+                  </h1>
                   <p className="font-mono font-bold text-slate-900">{previewInvoice.invoiceNumber}</p>
                   <div className="pt-1">
                     <span
                       className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
-                        previewInvoice.status === 'paid'
+                        previewInvoice.documentType === 'proforma'
+                          ? 'bg-indigo-100 text-indigo-800 border border-indigo-300'
+                          : previewInvoice.status === 'paid'
                           ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
                           : previewInvoice.status === 'partially_paid'
                           ? 'bg-blue-100 text-blue-800 border border-blue-300'
@@ -1842,11 +2024,19 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
                           : 'bg-amber-100 text-amber-800 border border-amber-300'
                       }`}
                     >
-                      {previewInvoice.status.replace('_', ' ')}
+                      {previewInvoice.documentType === 'proforma'
+                        ? 'PROFORMA QUOTE'
+                        : previewInvoice.status.replace('_', ' ')}
                     </span>
                   </div>
                 </div>
               </div>
+
+              {previewInvoice.documentType === 'proforma' && (
+                <div className="p-3 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-900 text-[11px] font-medium">
+                  This is a proforma quotation. Stock is not deducted and no balance is charged until converted to a Commercial Invoice.
+                </div>
+              )}
 
               {/* Dates & Customer Details */}
               <div className="grid grid-cols-2 gap-4 bg-slate-50 p-4 rounded-xl border border-slate-200">

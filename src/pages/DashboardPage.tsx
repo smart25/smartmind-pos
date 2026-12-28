@@ -164,6 +164,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     () =>
       shopInvoices.filter(
         (inv) =>
+          inv.documentType !== 'proforma' &&
           inv.status !== 'paid' &&
           inv.status !== 'cancelled' &&
           (inv.balanceRemaining || 0) > 0
