@@ -2115,6 +2115,8 @@ export function filterAndSortSalesHistory(
     }
     if (paymentFilter !== 'all') {
       if (sale.paymentMethod !== paymentFilter) {
+        const isPartialInvoiceCredit =
+          paymentFilter === 'credit' && (sale.invoiceBalanceRemaining ?? 0) > 0;
         const isSplitIncluded =
           sale.paymentMethod === 'split_payment' &&
           (paymentFilter === 'cash' ||
@@ -2123,13 +2125,19 @@ export function filterAndSortSalesHistory(
           extractSalePaymentSplits(sale).some(
             (sp) => sp.method === paymentFilter && sp.amount > 0
           );
-        if (!isSplitIncluded) {
+        if (!isSplitIncluded && !isPartialInvoiceCredit) {
           return false;
         }
       }
     }
-    if (statusFilter !== 'all' && sale.status !== statusFilter) {
-      return false;
+    if (statusFilter !== 'all') {
+      const isCompletedFilter =
+        statusFilter === 'completed' || statusFilter === 'completed_demo';
+      const isCompletedSale =
+        sale.status === 'completed' || sale.status === 'completed_demo';
+      if (isCompletedFilter ? !isCompletedSale : sale.status !== statusFilter) {
+        return false;
+      }
     }
 
     const saleYmd = extractSaleDateYmd(sale.createdAt);
@@ -2145,12 +2153,21 @@ export function filterAndSortSalesHistory(
     const matchesReceipt = sale.receiptNumber.toLowerCase().includes(q);
     const matchesCashier = sale.cashierName.toLowerCase().includes(q);
     const matchesDate = sale.createdAt.toLowerCase().includes(q);
+    const matchesCustomer = (sale.creditCustomerName || '')
+      .toLowerCase()
+      .includes(q);
     const matchesItem = sale.items.some(
       (item) =>
         item.productName.toLowerCase().includes(q) ||
         item.sku.toLowerCase().includes(q)
     );
-    return matchesReceipt || matchesCashier || matchesDate || matchesItem;
+    return (
+      matchesReceipt ||
+      matchesCashier ||
+      matchesDate ||
+      matchesCustomer ||
+      matchesItem
+    );
   });
 
   return [...filtered].sort((a, b) => {
@@ -2332,6 +2349,9 @@ export function buildSalesSummaryReportData(
         }
       } else {
         rawUnallocatedSplit += sale.totalAmount;
+      }
+      if ((sale.invoiceBalanceRemaining ?? 0) > 0) {
+        rawCredit += sale.invoiceBalanceRemaining ?? 0;
       }
     }
   }
@@ -3963,13 +3983,25 @@ export function extractSalePaymentSplits(
  * so period totals reconcile with physical cash drawers and bank/POS settlements.
  */
 export function getSaleAmountForPaymentFilter(
-  sale: Pick<SaleTransaction, 'totalAmount' | 'paymentMethod' | 'paymentSplits' | 'paymentReference'>,
+  sale: Pick<
+    SaleTransaction,
+    | 'totalAmount'
+    | 'paymentMethod'
+    | 'paymentSplits'
+    | 'paymentReference'
+    | 'invoiceBalanceRemaining'
+  >,
   paymentFilter: 'all' | PaymentMethod
 ): number {
+  if (paymentFilter === 'credit') {
+    if ((sale.invoiceBalanceRemaining ?? 0) > 0) {
+      return Math.round((sale.invoiceBalanceRemaining ?? 0) * 100) / 100;
+    }
+    return sale.paymentMethod === 'credit' ? sale.totalAmount : 0;
+  }
   if (
     paymentFilter === 'all' ||
     paymentFilter === 'split_payment' ||
-    paymentFilter === 'credit' ||
     sale.paymentMethod === paymentFilter
   ) {
     return sale.totalAmount;

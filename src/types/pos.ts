@@ -413,6 +413,11 @@ export interface SaleTransaction {
     | 'requires_review';
   syncAckId?: string;
   conflictReason?: string;
+  sourceType?: 'pos' | 'invoice';
+  sourceInvoiceId?: string;
+  invoiceStatus?: InvoiceStatus;
+  invoiceAmountPaid?: number;
+  invoiceBalanceRemaining?: number;
   notes?: string;
 }
 

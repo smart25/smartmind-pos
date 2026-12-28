@@ -16,11 +16,13 @@ import {
 import type {
   Business,
   DebtTransaction,
+  Invoice,
   ProductTransfer,
   SaleTransaction,
   Shop,
   User,
 } from '../types/pos';
+import { isReportableCommercialInvoice } from '../utils/invoiceReporting';
 import {
   formatCurrency,
   getDateRangeBoundsForPreset,
@@ -36,6 +38,7 @@ interface EndOfDayPageProps {
   currentUser: User;
   businessUsers: User[];
   shopSales: SaleTransaction[];
+  shopInvoices?: Invoice[];
   shopDebtTransactions: DebtTransaction[];
   transfers: ProductTransfer[];
 }
@@ -46,6 +49,7 @@ export const EndOfDayPage: React.FC<EndOfDayPageProps> = ({
   currentUser,
   businessUsers,
   shopSales,
+  shopInvoices = [],
   shopDebtTransactions,
   transfers,
 }) => {
@@ -82,10 +86,21 @@ export const EndOfDayPage: React.FC<EndOfDayPageProps> = ({
         map.set(dt.recordedByUserId, dt.recordedByName);
       }
     }
+    for (const inv of shopInvoices) {
+      if (!isReportableCommercialInvoice(inv)) continue;
+      if (inv.createdByUserId && inv.createdByName) {
+        map.set(inv.createdByUserId, inv.createdByName);
+      }
+      for (const pmt of inv.payments ?? []) {
+        if (pmt.recordedByUserId && pmt.recordedByName) {
+          map.set(pmt.recordedByUserId, pmt.recordedByName);
+        }
+      }
+    }
     return Array.from(map.entries())
       .map(([id, name]) => ({ id, name }))
       .sort((a, b) => a.name.localeCompare(b.name));
-  }, [businessUsers, business.id, shopSales, shopDebtTransactions]);
+  }, [businessUsers, business.id, shopSales, shopInvoices, shopDebtTransactions]);
 
   const report = useMemo(
     () =>
@@ -93,6 +108,7 @@ export const EndOfDayPage: React.FC<EndOfDayPageProps> = ({
         shopId: shop.id,
         businessId: business.id,
         sales: shopSales,
+        invoices: shopInvoices,
         debtTransactions: shopDebtTransactions,
         transfers,
         businessUsers,
@@ -103,6 +119,7 @@ export const EndOfDayPage: React.FC<EndOfDayPageProps> = ({
       shop.id,
       business.id,
       shopSales,
+      shopInvoices,
       shopDebtTransactions,
       transfers,
       businessUsers,
@@ -146,6 +163,7 @@ export const EndOfDayPage: React.FC<EndOfDayPageProps> = ({
               shopId: shop.id,
               businessId: business.id,
               sales: shopSales,
+              invoices: shopInvoices,
               debtTransactions: shopDebtTransactions,
               transfers,
               businessUsers,
@@ -326,8 +344,11 @@ export const EndOfDayPage: React.FC<EndOfDayPageProps> = ({
           </p>
           <p className="text-[11px] text-slate-500 mt-1">
             Cash sales: {formatCurrency(report.cashSales, symbol)}
+            {report.invoiceCashPayments > 0
+              ? ` + Inv: ${formatCurrency(report.invoiceCashPayments, symbol)}`
+              : ''}
             {report.debtCashDeposits > 0
-              ? ` + Debt cash: ${formatCurrency(report.debtCashDeposits, symbol)}`
+              ? ` + Debt: ${formatCurrency(report.debtCashDeposits, symbol)}`
               : ''}
           </p>
         </div>
@@ -341,7 +362,17 @@ export const EndOfDayPage: React.FC<EndOfDayPageProps> = ({
             {formatCurrency(report.totalExpectedPosCard, symbol)}
           </p>
           <p className="text-[11px] text-slate-500 mt-1">
-            Match against POS terminal batch slip
+            {report.invoicePosPayments > 0 || report.debtPosDeposits > 0
+              ? `Sales: ${formatCurrency(report.posCardSales, symbol)}${
+                  report.invoicePosPayments > 0
+                    ? ` + Inv: ${formatCurrency(report.invoicePosPayments, symbol)}`
+                    : ''
+                }${
+                  report.debtPosDeposits > 0
+                    ? ` + Debt: ${formatCurrency(report.debtPosDeposits, symbol)}`
+                    : ''
+                }`
+              : 'Match against POS terminal batch slip'}
           </p>
         </div>
 
@@ -355,6 +386,9 @@ export const EndOfDayPage: React.FC<EndOfDayPageProps> = ({
           </p>
           <p className="text-[11px] text-slate-500 mt-1">
             Sales: {formatCurrency(report.bankTransferSales, symbol)}
+            {report.invoiceTransferPayments > 0
+              ? ` + Inv: ${formatCurrency(report.invoiceTransferPayments, symbol)}`
+              : ''}
             {report.debtTransferDeposits > 0
               ? ` + Debt: ${formatCurrency(report.debtTransferDeposits, symbol)}`
               : ''}
@@ -415,6 +449,14 @@ export const EndOfDayPage: React.FC<EndOfDayPageProps> = ({
                 <span>−{formatCurrency(report.totalRefunds, symbol)}</span>
               </div>
             )}
+            {report.invoiceCountIssued > 0 && (
+              <div className="flex justify-between text-indigo-700">
+                <span>
+                  Commercial Invoices Issued ({report.invoiceCountIssued})
+                </span>
+                <span>{formatCurrency(report.invoiceTotalIssued, symbol)}</span>
+              </div>
+            )}
             <div className="flex justify-between pt-2.5 border-t border-slate-200 text-sm font-bold text-slate-900">
               <span>Net Sales (Incl. Credit)</span>
               <span>{formatCurrency(report.netSales, symbol)}</span>
@@ -451,6 +493,12 @@ export const EndOfDayPage: React.FC<EndOfDayPageProps> = ({
                 {formatCurrency(report.totalExpectedBankTransfer, symbol)}
               </span>
             </div>
+            {report.invoicePaymentsTotal > 0 && (
+              <div className="flex justify-between text-indigo-300 pt-1">
+                <span>Includes Invoice Payments</span>
+                <span>{formatCurrency(report.invoicePaymentsTotal, symbol)}</span>
+              </div>
+            )}
             {report.debtDepositsTotal > 0 && (
               <div className="flex justify-between text-emerald-300 pt-1">
                 <span>Includes Debt Book Deposits</span>
@@ -518,11 +566,18 @@ export const EndOfDayPage: React.FC<EndOfDayPageProps> = ({
                       {formatCurrency(row.expectedCash, symbol)}
                     </td>
                     <td className="py-2.5 px-4 text-right font-mono text-slate-700 whitespace-nowrap">
-                      {formatCurrency(row.posCardSales + row.debtPosDeposits, symbol)}
+                      {formatCurrency(
+                        row.posCardSales +
+                          row.invoicePosPayments +
+                          row.debtPosDeposits,
+                        symbol
+                      )}
                     </td>
                     <td className="py-2.5 px-4 text-right font-mono text-slate-700 whitespace-nowrap">
                       {formatCurrency(
-                        row.bankTransferSales + row.debtTransferDeposits,
+                        row.bankTransferSales +
+                          row.invoiceTransferPayments +
+                          row.debtTransferDeposits,
                         symbol
                       )}
                     </td>

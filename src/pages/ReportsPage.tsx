@@ -20,15 +20,18 @@ import {
 } from 'lucide-react';
 import {
   Business,
+  Invoice,
   Product,
   ProductTransfer,
   SaleTransaction,
   Shop,
   User,
 } from '../types/pos';
+import { convertCommercialInvoicesToSaleTransactions } from '../utils/invoiceReporting';
 import { reconcileShopTransfersForPeriod } from '../utils/transferReconciliation';
 import { TransferReconciliationCard } from '../components/reports/TransferReconciliationCard';
 import {
+  buildSalesSummaryReportData,
   extractSaleDateYmd,
   filterAndSortSalesHistory,
   formatCurrency,
@@ -56,6 +59,7 @@ interface ReportsPageProps {
   businessUsers?: User[];
   allProducts: Product[];
   allSales: SaleTransaction[];
+  allInvoices?: Invoice[];
   transfers?: ProductTransfer[];
   onSwitchActiveShop: (shopId: string) => void;
 }
@@ -79,6 +83,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   businessUsers = [],
   allProducts,
   allSales,
+  allInvoices = [],
   transfers = [],
   onSwitchActiveShop,
 }) => {
@@ -97,8 +102,9 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     }
   });
 
-  // User & Date Range Filtering State for Sales Summaries
+  // User, Source & Date Range Filtering State for Sales Summaries
   const [selectedUserId, setSelectedUserId] = useState<string>('all');
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'pos' | 'invoice'>('all');
   const [datePreset, setDatePreset] = useState<SalesDateRangePreset>('all');
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
@@ -159,16 +165,38 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     [allSales, activeShop.id, business.id]
   );
 
+  const activeShopInvoiceSales = useMemo(
+    () =>
+      convertCommercialInvoicesToSaleTransactions(
+        allInvoices.filter(
+          (i) => i.shopId === activeShop.id && i.businessId === business.id
+        ),
+        activeShop.code
+      ),
+    [allInvoices, activeShop.id, business.id, activeShop.code]
+  );
+
+  const allActiveShopTransactions = useMemo(
+    () => [...activeShopSales, ...activeShopInvoiceSales],
+    [activeShopSales, activeShopInvoiceSales]
+  );
+
+  const sourceScopedShopSales = useMemo(() => {
+    if (sourceFilter === 'pos') return activeShopSales;
+    if (sourceFilter === 'invoice') return activeShopInvoiceSales;
+    return allActiveShopTransactions;
+  }, [sourceFilter, activeShopSales, activeShopInvoiceSales, allActiveShopTransactions]);
+
   // Available users/staff in the active shop for filtering Sales Summary
   const shopUsers = useMemo(
     () =>
       getShopSalesUsers(
-        activeShopSales,
+        allActiveShopTransactions,
         businessUsers,
         activeShop.id,
         business.id
       ),
-    [activeShopSales, businessUsers, activeShop.id, business.id]
+    [allActiveShopTransactions, businessUsers, activeShop.id, business.id]
   );
 
   const selectedUserObj = useMemo(
@@ -183,8 +211,8 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   const availableSaleDatesForUser = useMemo(() => {
     const salesForUser =
       selectedUserId === 'all'
-        ? activeShopSales
-        : activeShopSales.filter(
+        ? sourceScopedShopSales
+        : sourceScopedShopSales.filter(
             (s) =>
               s.cashierUserId === selectedUserId ||
               s.cashierName.toLowerCase() === selectedUserId.toLowerCase()
@@ -195,19 +223,19 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       if (ymd) dateSet.add(ymd);
     });
     return Array.from(dateSet).sort((a, b) => b.localeCompare(a));
-  }, [activeShopSales, selectedUserId]);
+  }, [sourceScopedShopSales, selectedUserId]);
 
-  // Filter sales based on selected User AND selected Date / Date Range
+  // Filter sales based on selected Source, User AND selected Date / Date Range
   const filteredSales = useMemo(() => {
-    return filterAndSortSalesHistory(activeShopSales, {
+    return filterAndSortSalesHistory(sourceScopedShopSales, {
       userId: selectedUserId,
       startDate,
       endDate,
       sortOrder: 'date_desc',
     });
-  }, [activeShopSales, selectedUserId, startDate, endDate]);
+  }, [sourceScopedShopSales, selectedUserId, startDate, endDate]);
 
-  // Dynamic Sales Metrics based on filtered sales
+  // Dynamic Sales Metrics based on filtered sales (POS + Commercial Invoices)
   const salesMetrics = useMemo(() => {
     const count = filteredSales.length;
     const total = Math.round(filteredSales.reduce((sum, s) => sum + s.totalAmount, 0) * 100) / 100;
@@ -218,33 +246,69 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       (sum, s) => sum + s.items.reduce((iSum, item) => iSum + item.quantity, 0),
       0
     );
-
-    return { count, total, avg, tax, discount, unitsSold };
-  }, [filteredSales]);
-
-  // Payment Breakdown based on filtered sales
-  const paymentTotals = useMemo(() => {
-    const cash = filteredSales
-      .filter((s) => s.paymentMethod === 'cash')
-      .reduce((sum, s) => sum + s.totalAmount, 0);
-    const bankTransfer = filteredSales
-      .filter((s) => s.paymentMethod === 'bank_transfer')
-      .reduce((sum, s) => sum + s.totalAmount, 0);
-    const posCard = filteredSales
-      .filter((s) => s.paymentMethod === 'pos_card')
-      .reduce((sum, s) => sum + s.totalAmount, 0);
-
-    const cashCount = filteredSales.filter((s) => s.paymentMethod === 'cash').length;
-    const bankCount = filteredSales.filter((s) => s.paymentMethod === 'bank_transfer').length;
-    const cardCount = filteredSales.filter((s) => s.paymentMethod === 'pos_card').length;
+    const posRevenueTotal =
+      Math.round(
+        filteredSales
+          .filter((s) => s.sourceType !== 'invoice')
+          .reduce((sum, s) => sum + s.totalAmount, 0) * 100
+      ) / 100;
+    const invoiceRevenueTotal =
+      Math.round(
+        filteredSales
+          .filter((s) => s.sourceType === 'invoice')
+          .reduce((sum, s) => sum + s.totalAmount, 0) * 100
+      ) / 100;
+    const invoiceUnpaidTotal =
+      Math.round(
+        filteredSales
+          .filter((s) => s.sourceType === 'invoice')
+          .reduce((sum, s) => sum + (s.invoiceBalanceRemaining ?? 0), 0) * 100
+      ) / 100;
 
     return {
-      cash,
-      bankTransfer,
-      posCard,
-      cashCount,
-      bankCount,
-      cardCount,
+      count,
+      total,
+      avg,
+      tax,
+      discount,
+      unitsSold,
+      posRevenueTotal,
+      invoiceRevenueTotal,
+      invoiceUnpaidTotal,
+    };
+  }, [filteredSales]);
+
+  // Payment Breakdown based on filtered sales (accurately decomposes split & partial invoice tenders)
+  const paymentTotals = useMemo(() => {
+    const summary = buildSalesSummaryReportData(filteredSales);
+    return {
+      cash: summary.cashTotal,
+      bankTransfer: summary.transferTotal,
+      posCard: summary.posTotal,
+      credit: summary.creditSalesTotal,
+      cashCount: filteredSales.filter(
+        (s) =>
+          s.paymentMethod === 'cash' ||
+          (s.paymentMethod === 'split_payment' &&
+            (s.paymentSplits ?? []).some((sp) => sp.method === 'cash' && sp.amount > 0))
+      ).length,
+      bankCount: filteredSales.filter(
+        (s) =>
+          s.paymentMethod === 'bank_transfer' ||
+          (s.paymentMethod === 'split_payment' &&
+            (s.paymentSplits ?? []).some(
+              (sp) => sp.method === 'bank_transfer' && sp.amount > 0
+            ))
+      ).length,
+      cardCount: filteredSales.filter(
+        (s) =>
+          s.paymentMethod === 'pos_card' ||
+          (s.paymentMethod === 'split_payment' &&
+            (s.paymentSplits ?? []).some((sp) => sp.method === 'pos_card' && sp.amount > 0))
+      ).length,
+      creditCount: filteredSales.filter(
+        (s) => s.paymentMethod === 'credit' || (s.invoiceBalanceRemaining ?? 0) > 0
+      ).length,
     };
   }, [filteredSales]);
 
@@ -291,6 +355,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
 
   const handleClearDateFilter = () => {
     setSelectedUserId('all');
+    setSourceFilter('all');
     setDatePreset('all');
     setStartDate('');
     setEndDate('');
@@ -344,6 +409,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
         paymentMethod: formatPaymentMethodLabel(sale.paymentMethod),
         staff: sale.cashierName,
         staffUserId: sale.cashierUserId,
+        sourceType: (sale.sourceType ?? 'pos') as 'pos' | 'invoice',
       }))
     );
   }, [filteredSales, allProducts]);
@@ -770,6 +836,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
               </div>
 
               {(selectedUserId !== 'all' ||
+                sourceFilter !== 'all' ||
                 startDate ||
                 endDate ||
                 datePreset !== 'all') && (
@@ -783,6 +850,31 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                 </button>
               )}
             </div>
+          </div>
+
+          {/* Source Filter Pills */}
+          <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-bold text-slate-700">Source:</span>
+            {(
+              [
+                { id: 'all', label: 'All Sources (POS + Invoices)' },
+                { id: 'pos', label: 'POS Sales' },
+                { id: 'invoice', label: 'Commercial Invoices' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setSourceFilter(opt.id)}
+                className={`px-2.5 py-1 rounded-full font-semibold border transition-colors cursor-pointer ${
+                  sourceFilter === opt.id
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
 
           {/* Row 3: Active User & Day Summary Banner */}
@@ -835,7 +927,9 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                 {formatCurrency(salesMetrics.total, symbol)}
               </p>
               <p className="text-xs text-slate-500 mt-1">
-                Across {salesMetrics.count} receipt{salesMetrics.count === 1 ? '' : 's'} ({activeRangeSummary})
+                {salesMetrics.invoiceRevenueTotal > 0
+                  ? `POS: ${formatCurrency(salesMetrics.posRevenueTotal, symbol)} · Invoices: ${formatCurrency(salesMetrics.invoiceRevenueTotal, symbol)}`
+                  : `Across ${salesMetrics.count} receipt${salesMetrics.count === 1 ? '' : 's'} (${activeRangeSummary})`}
               </p>
             </div>
 
@@ -1195,7 +1289,14 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                           {row.dateTime}
                         </td>
                         <td className="py-3 px-4">
-                          <p className="font-semibold text-slate-900">{row.productName}</p>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <p className="font-semibold text-slate-900">{row.productName}</p>
+                            {row.sourceType === 'invoice' && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                Invoice
+                              </span>
+                            )}
+                          </div>
                           <p className="text-[10px] font-mono text-slate-400">{row.receiptNumber}</p>
                         </td>
                         <td className="py-3 px-4 text-center">
@@ -1283,7 +1384,14 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                     {filteredSales.map((sale) => (
                       <tr key={sale.id} className="hover:bg-slate-50/75 transition-colors">
                         <td className="py-3 px-4 font-mono font-semibold text-slate-900">
-                          {sale.receiptNumber}
+                          <span className="inline-flex items-center gap-1.5 flex-wrap">
+                            <span>{sale.receiptNumber}</span>
+                            {sale.sourceType === 'invoice' && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded font-sans text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                Invoice
+                              </span>
+                            )}
+                          </span>
                         </td>
                         <td className="py-3 px-4 font-mono tabular-nums text-slate-600">
                           {sale.createdAt}
@@ -1357,25 +1465,35 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
             </span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {[
               {
                 key: 'cash',
                 label: 'Cash Drawer Settlements',
                 amount: paymentTotals.cash,
                 count: paymentTotals.cashCount,
+                barClass: 'bg-emerald-600',
               },
               {
                 key: 'bank_transfer',
                 label: 'Instant Bank Transfers',
                 amount: paymentTotals.bankTransfer,
                 count: paymentTotals.bankCount,
+                barClass: 'bg-sky-600',
               },
               {
                 key: 'pos_card',
                 label: 'POS Card Terminal (STAN)',
                 amount: paymentTotals.posCard,
                 count: paymentTotals.cardCount,
+                barClass: 'bg-violet-600',
+              },
+              {
+                key: 'credit',
+                label: 'Credit / Unpaid Invoices',
+                amount: paymentTotals.credit,
+                count: paymentTotals.creditCount,
+                barClass: 'bg-rose-600',
               },
             ].map((item) => {
               const share =
@@ -1403,7 +1521,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                   </p>
                   <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-emerald-600 rounded-full"
+                      className={`h-full rounded-full ${item.barClass}`}
                       style={{ width: `${Math.max(0, share)}%` }}
                     />
                   </div>
@@ -1445,10 +1563,17 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {authorizedShops.map((s) => {
+                  const shopInvoiceSales =
+                    convertCommercialInvoicesToSaleTransactions(
+                      allInvoices.filter(
+                        (i) => i.shopId === s.id && i.businessId === business.id
+                      ),
+                      s.code
+                    );
                   const sMetrics = getShopDashboardMetrics(
                     s,
                     allProducts,
-                    allSales
+                    [...allSales, ...shopInvoiceSales]
                   );
                   const sProductsCount = allProducts.filter(
                     (p) => p.shopId === s.id

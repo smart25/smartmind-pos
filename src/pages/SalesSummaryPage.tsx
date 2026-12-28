@@ -13,10 +13,18 @@ import {
   X,
   FileText,
   Sparkles,
+  TrendingUp,
+  Wallet,
+  AlertCircle,
+  Banknote,
+  Building2,
+  Layers,
+  Store,
 } from 'lucide-react';
 import {
   Business,
   DebtCustomer,
+  Invoice,
   PaymentMethod,
   Product,
   ProductTransfer,
@@ -24,6 +32,7 @@ import {
   Shop,
   User,
 } from '../types/pos';
+import { convertCommercialInvoicesToSaleTransactions } from '../utils/invoiceReporting';
 import { reconcileShopTransfersForPeriod } from '../utils/transferReconciliation';
 import { TransferReconciliationCard } from '../components/reports/TransferReconciliationCard';
 import {
@@ -47,6 +56,7 @@ interface SalesSummaryPageProps {
   business: Business;
   shop: Shop;
   shopSales: SaleTransaction[];
+  shopInvoices?: Invoice[];
   products?: Product[];
   businessUsers?: User[];
   shopDebtCustomers?: DebtCustomer[];
@@ -72,6 +82,7 @@ export const SalesSummaryPage: React.FC<SalesSummaryPageProps> = ({
   business,
   shop,
   shopSales,
+  shopInvoices = [],
   products = [],
   businessUsers = [],
   shopDebtCustomers = [],
@@ -114,22 +125,31 @@ export const SalesSummaryPage: React.FC<SalesSummaryPageProps> = ({
   const [paymentFilter, setPaymentFilter] = useState<'all' | PaymentMethod>(
     () => savedDraft?.paymentFilter ?? 'all'
   );
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'pos' | 'invoice'>(
+    () => savedDraft?.sourceFilter ?? 'all'
+  );
   const [datePreset, setDatePreset] = useState<SalesDateRangePreset>(
     () => savedDraft?.datePreset ?? 'all'
   );
   const [startDate, setStartDate] = useState<string>(() => {
-    if (savedDraft?.datePreset === 'today') return getTodayYmd();
-    if (savedDraft?.datePreset === 'yesterday') {
-      return getDateRangeBoundsForPreset('yesterday', getTodayYmd()).startDate;
+    if (savedDraft?.datePreset && savedDraft.datePreset !== 'custom') {
+      return getDateRangeBoundsForPreset(savedDraft.datePreset, getTodayYmd())
+        .startDate;
     }
-    return savedDraft?.startDate ?? '';
+    if (savedDraft?.datePreset === 'custom') {
+      return savedDraft?.startDate ?? '';
+    }
+    return '';
   });
   const [endDate, setEndDate] = useState<string>(() => {
-    if (savedDraft?.datePreset === 'today') return getTodayYmd();
-    if (savedDraft?.datePreset === 'yesterday') {
-      return getDateRangeBoundsForPreset('yesterday', getTodayYmd()).endDate;
+    if (savedDraft?.datePreset && savedDraft.datePreset !== 'custom') {
+      return getDateRangeBoundsForPreset(savedDraft.datePreset, getTodayYmd())
+        .endDate;
     }
-    return savedDraft?.endDate ?? '';
+    if (savedDraft?.datePreset === 'custom') {
+      return savedDraft?.endDate ?? '';
+    }
+    return '';
   });
   const [sortOrder, setSortOrder] = useState<SalesDateSortOrder>(
     () => savedDraft?.sortOrder ?? 'date_desc'
@@ -166,6 +186,7 @@ export const SalesSummaryPage: React.FC<SalesSummaryPageProps> = ({
         searchQuery,
         staffFilter,
         paymentFilter,
+        sourceFilter,
         datePreset,
         startDate,
         endDate,
@@ -181,6 +202,7 @@ export const SalesSummaryPage: React.FC<SalesSummaryPageProps> = ({
     searchQuery,
     staffFilter,
     paymentFilter,
+    sourceFilter,
     datePreset,
     startDate,
     endDate,
@@ -189,10 +211,26 @@ export const SalesSummaryPage: React.FC<SalesSummaryPageProps> = ({
 
   const symbol = business.currencySymbol;
 
+  const invoiceTransactions = useMemo(
+    () => convertCommercialInvoicesToSaleTransactions(shopInvoices, shop.code),
+    [shopInvoices, shop.code]
+  );
+
+  const allTransactions = useMemo(
+    () => [...shopSales, ...invoiceTransactions],
+    [shopSales, invoiceTransactions]
+  );
+
+  const sourceScopedTransactions = useMemo(() => {
+    if (sourceFilter === 'pos') return shopSales;
+    if (sourceFilter === 'invoice') return invoiceTransactions;
+    return allTransactions;
+  }, [sourceFilter, shopSales, invoiceTransactions, allTransactions]);
+
   // Available staff in this shop
   const shopUsers = useMemo(
-    () => getShopSalesUsers(shopSales, businessUsers, shop.id, business.id),
-    [shopSales, businessUsers, shop.id, business.id]
+    () => getShopSalesUsers(allTransactions, businessUsers, shop.id, business.id),
+    [allTransactions, businessUsers, shop.id, business.id]
   );
 
   const selectedStaffObj = useMemo(
@@ -203,10 +241,10 @@ export const SalesSummaryPage: React.FC<SalesSummaryPageProps> = ({
     [staffFilter, shopUsers]
   );
 
-  // Filtered sales
+  // Filtered sales (POS receipts + reportable commercial invoices)
   const filteredSales = useMemo(
     () =>
-      filterAndSortSalesHistory(shopSales, {
+      filterAndSortSalesHistory(sourceScopedTransactions, {
         searchQuery,
         userId: staffFilter,
         paymentFilter,
@@ -216,7 +254,7 @@ export const SalesSummaryPage: React.FC<SalesSummaryPageProps> = ({
         sortOrder,
       }),
     [
-      shopSales,
+      sourceScopedTransactions,
       searchQuery,
       staffFilter,
       paymentFilter,
@@ -225,6 +263,22 @@ export const SalesSummaryPage: React.FC<SalesSummaryPageProps> = ({
       sortOrder,
     ]
   );
+
+  const sourceBreakdown = useMemo(() => {
+    let posTotal = 0;
+    let invTotal = 0;
+    for (const s of filteredSales) {
+      if (s.sourceType === 'invoice') {
+        invTotal += s.totalAmount;
+      } else {
+        posTotal += s.totalAmount;
+      }
+    }
+    return {
+      posTotal: Math.round(posTotal * 100) / 100,
+      invTotal: Math.round(invTotal * 100) / 100,
+    };
+  }, [filteredSales]);
 
   // Total outstanding credit in shop debt book (used when no specific credit sales in filtered subset)
   const shopOutstandingDebtTotal = useMemo(() => {
@@ -307,6 +361,8 @@ export const SalesSummaryPage: React.FC<SalesSummaryPageProps> = ({
         paymentMethod: formatPaymentMethodLabel(sale.paymentMethod),
         staffName: sale.cashierName || 'Staff',
         receiptNumber: sale.receiptNumber,
+        sourceType: (sale.sourceType ?? 'pos') as 'pos' | 'invoice',
+        invoiceStatus: sale.invoiceStatus,
       };
     });
   }, [filteredSales, productUnitMap]);
@@ -365,6 +421,7 @@ export const SalesSummaryPage: React.FC<SalesSummaryPageProps> = ({
     setSearchQuery('');
     setStaffFilter('all');
     setPaymentFilter('all');
+    setSourceFilter('all');
     setDatePreset('all');
     setStartDate('');
     setEndDate('');
@@ -375,6 +432,7 @@ export const SalesSummaryPage: React.FC<SalesSummaryPageProps> = ({
     Boolean(searchQuery.trim()) ||
     staffFilter !== 'all' ||
     paymentFilter !== 'all' ||
+    sourceFilter !== 'all' ||
     Boolean(startDate) ||
     Boolean(endDate) ||
     datePreset !== 'all' ||
@@ -652,11 +710,36 @@ export const SalesSummaryPage: React.FC<SalesSummaryPageProps> = ({
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search by staff name..."
+                placeholder="Search by staff, receipt, or customer..."
                 className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600"
               />
             </div>
           </div>
+        </div>
+
+        {/* Source Filter Pill Switcher */}
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="font-semibold text-slate-600">Source:</span>
+          {(
+            [
+              { id: 'all', label: 'All (POS + Invoices)' },
+              { id: 'pos', label: 'POS Only' },
+              { id: 'invoice', label: 'Invoices Only' },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setSourceFilter(opt.id)}
+              className={`px-2.5 py-1 rounded-full border font-semibold transition-colors cursor-pointer ${
+                sourceFilter === opt.id
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
         </div>
 
         {/* Date Presets & Custom Date Pickers */}
@@ -757,187 +840,467 @@ export const SalesSummaryPage: React.FC<SalesSummaryPageProps> = ({
         </div>
       </section>
 
-      {/* SALES REPORT DOCUMENT SHEET (Matches Reference PDF 1:1 — No Items Listed) */}
+      {/* REDESIGNED EXECUTIVE SALES SUMMARY REPORT */}
       <section
         id="sales-summary-report-sheet"
         aria-label="Sales Summary Report Document"
-        className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6 sm:p-10 space-y-8 text-slate-900"
+        className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 sm:p-7 space-y-6 text-slate-900"
       >
-        {/* 1. Centered / Offset Report Header */}
-        <div className="max-w-md mx-auto sm:ml-[32%] space-y-1 text-left">
-          <h2 className="text-2xl sm:text-3xl font-display font-extrabold tracking-tight text-black uppercase">
-            SALES REPORT
-          </h2>
-          <p className="text-sm font-bold text-black font-mono">
-            {reportDateRangeDmy}
-          </p>
-          <p className="text-sm text-slate-800 leading-snug">
-            {business.legalName || business.name}
-            <span className="block text-xs text-slate-600 mt-0.5">
-              {shop.name} ({shop.code})
+        {/* 1. Clean Executive Header Strip */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-5 border-b border-slate-100">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-xl sm:text-2xl font-display font-extrabold tracking-tight text-slate-900">
+                Sales Summary
+              </h2>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                <Store className="w-3 h-3" />
+                <span>
+                  {shop.name} · {shop.code}
+                </span>
+              </span>
+            </div>
+            <p className="text-xs text-slate-500">
+              {business.legalName || business.name}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 font-mono font-semibold text-slate-700">
+              <Calendar className="w-3.5 h-3.5 text-slate-500" />
+              <span>{reportDateRangeDmy}</span>
             </span>
-          </p>
-        </div>
-
-        {/* 2. Two-Column Summary Breakdown (Payment Method Breakdown on Left, Totals on Right) */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8 pt-2">
-          {/* Left Column: Payment Method Breakdown */}
-          <div className="space-y-2">
-            <h3 className="text-sm font-bold text-black">
-              Payment Method Breakdown
-            </h3>
-            <div className="space-y-1.5 text-sm max-w-xs">
-              <div className="grid grid-cols-2 items-center">
-                <span className="text-slate-800">Transfer</span>
-                <span className="font-mono font-medium text-slate-900">
-                  {formatCurrency(reportData.transferTotal, symbol)}
-                </span>
-              </div>
-              <div className="grid grid-cols-2 items-center">
-                <span className="text-slate-800">Pos</span>
-                <span className="font-mono font-medium text-slate-900">
-                  {formatCurrency(reportData.posTotal, symbol)}
-                </span>
-              </div>
-              <div className="grid grid-cols-2 items-center">
-                <span className="text-slate-800">Cash</span>
-                <span className="font-mono font-medium text-slate-900">
-                  {formatCurrency(reportData.cashTotal, symbol)}
-                </span>
-              </div>
-              {reportData.splitTotal > 0 && (
-                <div className="grid grid-cols-2 items-center">
-                  <span className="text-slate-800">Split</span>
-                  <span className="font-mono font-medium text-slate-900">
-                    {formatCurrency(reportData.splitTotal, symbol)}
-                  </span>
-                </div>
-              )}
-              {reportData.creditSalesTotal > 0 && (
-                <div className="grid grid-cols-2 items-center">
-                  <span className="text-slate-800">Credit</span>
-                  <span className="font-mono font-medium text-slate-900">
-                    {formatCurrency(reportData.creditSalesTotal, symbol)}
-                  </span>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Right Column: Total Sales, VAT Collected, Outstanding Credit, Total Refunds */}
-          <div className="space-y-1.5 text-sm md:pl-8">
-            <div className="flex items-center justify-between font-bold text-black">
-              <span>Total Sales</span>
-              <span className="font-mono tabular-nums">
-                {formatCurrency(reportData.totalSales, symbol)}
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 font-semibold text-slate-700">
+              <ReceiptText className="w-3.5 h-3.5 text-slate-500" />
+              <span className="font-mono tabular-nums">{saleRows.length}</span>
+              <span className="text-slate-500 font-medium">
+                receipt{saleRows.length === 1 ? '' : 's'}
               </span>
-            </div>
-            <div className="flex items-center justify-between text-blue-800 font-medium">
-              <span>VAT Collected</span>
+              <span className="text-slate-300">·</span>
               <span className="font-mono tabular-nums">
-                {formatCurrency(reportData.vatCollected, symbol)}
+                {totalQuantitySold.toLocaleString('en-US')}
               </span>
-            </div>
-            <div className="flex items-center justify-between text-red-600 font-medium">
-              <span>Outstanding Credit</span>
-              <span className="font-mono tabular-nums">
-                {formatCurrency(reportData.outstandingCredit, symbol)}
+              <span className="text-slate-500 font-medium">
+                unit{totalQuantitySold === 1 ? '' : 's'}
               </span>
-            </div>
-            <div className="flex items-center justify-between text-amber-500 font-medium">
-              <span>Total Refunds</span>
-              <span className="font-mono tabular-nums">
-                {formatCurrency(reportData.totalRefunds, symbol)}
-              </span>
-            </div>
+            </span>
           </div>
         </div>
 
-        {/* 3. Main Summary Table (Sales Transactions Aggregated Per Receipt) */}
-        <div className="overflow-x-auto pt-2">
-          <table className="w-full text-left border-collapse text-xs sm:text-sm min-w-[720px]">
-            <thead>
-              <tr className="bg-[#9aa8b8] text-slate-900 font-bold">
-                <th className="py-2.5 px-3 text-center w-12">#</th>
-                <th className="py-2.5 px-3">Date &amp; Time</th>
-                <th className="py-2.5 px-3">Product Name</th>
-                <th className="py-2.5 px-3">Unit of Measurement</th>
-                <th className="py-2.5 px-3 text-right">Quantity</th>
-                <th className="py-2.5 px-3 text-right">Amount</th>
-                <th className="py-2.5 px-3 text-center">Payment Method</th>
-                <th className="py-2.5 px-3">Staff</th>
-              </tr>
-            </thead>
-            <tbody>
-              {saleRows.length === 0 ? (
-                <tr className="bg-slate-50 text-slate-500">
-                  <td colSpan={8} className="py-10 text-center text-xs">
-                    No sales records found for the selected filter criteria ({activeFilterSummaryLabel}).
-                  </td>
-                </tr>
-              ) : (
-                saleRows.map((row, idx) => (
-                  <tr
-                    key={row.id || idx}
-                    className={`transition-colors ${
-                      idx % 2 === 1 ? 'bg-[#f2f4f7]' : 'bg-white'
-                    } hover:bg-emerald-50/60`}
-                  >
-                    <td className="py-3.5 px-3 text-center font-mono text-slate-800">
-                      {row.index}
-                    </td>
-                    <td className="py-3.5 px-3 text-slate-700 font-mono">
-                      {row.dateTime}
-                    </td>
-                    <td className="py-3.5 px-3 text-slate-900 font-medium">
-                      {row.productName}
-                    </td>
-                    <td className="py-3.5 px-3 text-slate-700 font-mono">
-                      {row.unit}
-                    </td>
-                    <td className="py-3.5 px-3 text-right font-mono tabular-nums text-slate-900">
-                      {row.quantity.toLocaleString('en-US')}
-                    </td>
-                    <td className="py-3.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-900">
-                      {formatCurrency(row.amount, symbol)}
-                    </td>
-                    <td className="py-3.5 px-3 text-center text-slate-800">
-                      {row.paymentMethod}
-                    </td>
-                    <td className="py-3.5 px-3 font-medium text-slate-900">
-                      {row.staffName}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-            {saleRows.length > 0 && (
-              <tfoot>
-                <tr className="border-t-2 border-slate-300 bg-slate-100 font-bold text-slate-900">
-                  <td className="py-3 px-3 text-center">Total</td>
-                  <td className="py-3 px-3 font-mono">--</td>
-                  <td className="py-3 px-3 font-mono">--</td>
-                  <td className="py-3 px-3 font-mono">--</td>
-                  <td className="py-3 px-3 text-right font-mono tabular-nums">
-                    {totalQuantitySold.toLocaleString('en-US')}
-                  </td>
-                  <td className="py-3 px-3 text-right font-mono tabular-nums text-emerald-800">
+        {/* 2. 4 Executive KPI Cards */}
+        {(() => {
+          const collectedPayments =
+            Math.round(
+              (reportData.transferTotal +
+                reportData.posTotal +
+                reportData.cashTotal +
+                reportData.splitTotal) *
+                100
+            ) / 100;
+
+          const breakdownTotal =
+            reportData.transferTotal +
+            reportData.posTotal +
+            reportData.cashTotal +
+            reportData.splitTotal +
+            reportData.creditSalesTotal;
+
+          const paymentRows: {
+            key: string;
+            label: string;
+            amount: number;
+            barColor: string;
+            iconBg: string;
+            icon: React.ReactNode;
+          }[] = [
+            {
+              key: 'transfer',
+              label: 'Bank Transfer',
+              amount: reportData.transferTotal,
+              barColor: 'bg-sky-500',
+              iconBg: 'bg-sky-50 text-sky-700 border-sky-100',
+              icon: <Building2 className="w-3.5 h-3.5" />,
+            },
+            {
+              key: 'pos',
+              label: 'POS Card',
+              amount: reportData.posTotal,
+              barColor: 'bg-violet-500',
+              iconBg: 'bg-violet-50 text-violet-700 border-violet-100',
+              icon: <CreditCard className="w-3.5 h-3.5" />,
+            },
+            {
+              key: 'cash',
+              label: 'Cash',
+              amount: reportData.cashTotal,
+              barColor: 'bg-emerald-500',
+              iconBg: 'bg-emerald-50 text-emerald-700 border-emerald-100',
+              icon: <Banknote className="w-3.5 h-3.5" />,
+            },
+          ];
+
+          if (reportData.splitTotal > 0) {
+            paymentRows.push({
+              key: 'split',
+              label: 'Split Payment',
+              amount: reportData.splitTotal,
+              barColor: 'bg-indigo-500',
+              iconBg: 'bg-indigo-50 text-indigo-700 border-indigo-100',
+              icon: <Layers className="w-3.5 h-3.5" />,
+            });
+          }
+
+          if (reportData.creditSalesTotal > 0) {
+            paymentRows.push({
+              key: 'credit',
+              label: 'Credit (Debt Book)',
+              amount: reportData.creditSalesTotal,
+              barColor: 'bg-rose-500',
+              iconBg: 'bg-rose-50 text-rose-700 border-rose-100',
+              icon: <AlertCircle className="w-3.5 h-3.5" />,
+            });
+          }
+
+          const getPaymentPillClass = (pmLabel: string) => {
+            const lower = pmLabel.toLowerCase();
+            if (lower.includes('transfer')) {
+              return 'bg-sky-50 text-sky-700 border-sky-200';
+            }
+            if (lower.includes('pos') || lower.includes('card')) {
+              return 'bg-violet-50 text-violet-700 border-violet-200';
+            }
+            if (lower.includes('cash')) {
+              return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+            }
+            if (lower.includes('split')) {
+              return 'bg-indigo-50 text-indigo-700 border-indigo-200';
+            }
+            if (lower.includes('credit')) {
+              return 'bg-rose-50 text-rose-700 border-rose-200';
+            }
+            return 'bg-slate-100 text-slate-700 border-slate-200';
+          };
+
+          return (
+            <>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                {/* Total Sales */}
+                <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 sm:p-4 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                      Total Sales
+                    </span>
+                    <span className="w-7 h-7 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0">
+                      <TrendingUp className="w-3.5 h-3.5" />
+                    </span>
+                  </div>
+                  <p className="font-mono tabular-nums font-extrabold text-base sm:text-lg text-slate-900 truncate">
                     {formatCurrency(reportData.totalSales, symbol)}
-                  </td>
-                  <td className="py-3 px-3 text-center">
-                    {saleRows.length} receipt{saleRows.length === 1 ? '' : 's'}
-                  </td>
-                  <td className="py-3 px-3">
-                    {distinctStaffCount} staff
-                  </td>
-                </tr>
-              </tfoot>
-            )}
-          </table>
-        </div>
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    {sourceBreakdown.invTotal > 0
+                      ? `POS: ${formatCurrency(sourceBreakdown.posTotal, symbol)} · Inv: ${formatCurrency(sourceBreakdown.invTotal, symbol)}`
+                      : `${saleRows.length} receipt${saleRows.length === 1 ? '' : 's'} · ${distinctStaffCount} staff`}
+                  </p>
+                </div>
 
-        {/* 3b. Product Transfers Reconciliation (Stock Movement — Excluded from Cash/Sales Revenue) */}
-        <div className="pt-4">
+                {/* Collected Payments */}
+                <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-3.5 sm:p-4 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-emerald-800">
+                      Collected Payments
+                    </span>
+                    <span className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                      <Wallet className="w-3.5 h-3.5" />
+                    </span>
+                  </div>
+                  <p className="font-mono tabular-nums font-extrabold text-base sm:text-lg text-emerald-900 truncate">
+                    {formatCurrency(collectedPayments, symbol)}
+                  </p>
+                  <p className="text-[11px] text-emerald-700/90">
+                    Transfer, POS &amp; Cash
+                  </p>
+                </div>
+
+                {/* Outstanding Credit */}
+                <div className="rounded-xl border border-rose-200/80 bg-rose-50/40 p-3.5 sm:p-4 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-rose-800">
+                      Outstanding Credit
+                    </span>
+                    <span className="w-7 h-7 rounded-lg bg-rose-600 text-white flex items-center justify-center shrink-0">
+                      <AlertCircle className="w-3.5 h-3.5" />
+                    </span>
+                  </div>
+                  <p className="font-mono tabular-nums font-extrabold text-base sm:text-lg text-rose-700 truncate">
+                    {formatCurrency(reportData.outstandingCredit, symbol)}
+                  </p>
+                  <p className="text-[11px] text-rose-700/80">
+                    Debt book receivable
+                  </p>
+                </div>
+
+                {/* VAT & Refunds */}
+                <div className="rounded-xl border border-sky-200/80 bg-sky-50/40 p-3.5 sm:p-4 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-sky-800">
+                      VAT &amp; Refunds
+                    </span>
+                    <span className="w-7 h-7 rounded-lg bg-sky-600 text-white flex items-center justify-center shrink-0">
+                      <ReceiptText className="w-3.5 h-3.5" />
+                    </span>
+                  </div>
+                  <p className="font-mono tabular-nums font-extrabold text-base sm:text-lg text-sky-900 truncate">
+                    {formatCurrency(reportData.vatCollected, symbol)}
+                  </p>
+                  <p className="text-[11px] text-amber-700 font-medium font-mono tabular-nums">
+                    Refunds: {formatCurrency(reportData.totalRefunds, symbol)}
+                  </p>
+                </div>
+              </div>
+
+              {/* 3. Payment Method Breakdown Card */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/40 p-4 sm:p-5 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Payment Method Breakdown
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      Share of recorded sales value across payment channels
+                    </p>
+                  </div>
+                  <span className="font-mono tabular-nums text-xs font-bold text-slate-700 bg-white border border-slate-200 rounded-lg px-2.5 py-1">
+                    {formatCurrency(breakdownTotal, symbol)}
+                  </span>
+                </div>
+
+                <div className="space-y-3">
+                  {paymentRows.map((pm) => {
+                    const pct =
+                      breakdownTotal > 0
+                        ? Math.round((pm.amount / breakdownTotal) * 1000) / 10
+                        : 0;
+                    const barWidth =
+                      breakdownTotal > 0
+                        ? Math.min(100, Math.max(pm.amount > 0 ? 2 : 0, pct))
+                        : 0;
+                    return (
+                      <div key={pm.key} className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`w-6 h-6 rounded-md border flex items-center justify-center shrink-0 ${pm.iconBg}`}
+                            >
+                              {pm.icon}
+                            </span>
+                            <span className="font-semibold text-slate-800 truncate">
+                              {pm.label}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2.5 shrink-0">
+                            <span className="font-mono tabular-nums font-bold text-slate-900">
+                              {formatCurrency(pm.amount, symbol)}
+                            </span>
+                            <span className="font-mono tabular-nums text-[11px] font-semibold text-slate-500 w-12 text-right">
+                              {pct.toFixed(1)}%
+                            </span>
+                          </div>
+                        </div>
+                        <div className="h-2 w-full rounded-full bg-slate-200/80 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all duration-300 ${pm.barColor}`}
+                            style={{ width: `${barWidth}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 4. Modern Transactions Summary Table (Desktop) & Cards (Mobile) */}
+              <div className="rounded-xl border border-slate-200 overflow-hidden">
+                <div className="px-4 py-3 bg-slate-50/70 border-b border-slate-200 flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Transactions Summary
+                  </h3>
+                  <span className="text-[11px] font-semibold text-slate-500">
+                    {saleRows.length} receipt{saleRows.length === 1 ? '' : 's'}
+                  </span>
+                </div>
+
+                {saleRows.length === 0 ? (
+                  <div className="py-12 px-4 text-center space-y-1.5 bg-white">
+                    <p className="text-sm font-semibold text-slate-700">
+                      No sales records found
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      Try adjusting your filters ({activeFilterSummaryLabel}).
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    {/* Mobile Card List (< sm) */}
+                    <div className="sm:hidden divide-y divide-slate-100 bg-white">
+                      {saleRows.map((row, idx) => (
+                        <div
+                          key={row.id || idx}
+                          className="p-3.5 space-y-2 hover:bg-slate-50/60 transition-colors"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <p className="text-xs font-bold text-slate-900 line-clamp-2">
+                                  {row.productName}
+                                </p>
+                                <span
+                                  className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold border shrink-0 ${
+                                    row.sourceType === 'invoice'
+                                      ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                      : 'bg-slate-100 text-slate-600 border-slate-200'
+                                  }`}
+                                >
+                                  {row.sourceType === 'invoice' ? 'Invoice' : 'POS'}
+                                </span>
+                              </div>
+                              <p className="text-[11px] font-mono text-slate-500 mt-0.5">
+                                #{row.index} · {row.dateTime}
+                              </p>
+                            </div>
+                            <span className="font-mono tabular-nums font-bold text-sm text-slate-900 shrink-0">
+                              {formatCurrency(row.amount, symbol)}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <div className="flex items-center gap-1.5 text-slate-600">
+                              <span className="font-mono font-semibold text-slate-800">
+                                {row.quantity.toLocaleString('en-US')} {row.unit}
+                              </span>
+                              <span className="text-slate-300">·</span>
+                              <span className="font-medium">{row.staffName}</span>
+                            </div>
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-full border font-semibold ${getPaymentPillClass(
+                                row.paymentMethod
+                              )}`}
+                            >
+                              {row.paymentMethod}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                      {/* Mobile Total Strip */}
+                      <div className="p-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs font-bold text-slate-900">
+                        <span>
+                          Total ({totalQuantitySold.toLocaleString('en-US')} units · {saleRows.length} receipt{saleRows.length === 1 ? '' : 's'})
+                        </span>
+                        <span className="font-mono tabular-nums text-emerald-700">
+                          {formatCurrency(reportData.totalSales, symbol)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Desktop & Tablet Table (>= sm) */}
+                    <div className="hidden sm:block overflow-x-auto bg-white">
+                      <table className="w-full text-left border-collapse text-xs sm:text-sm min-w-[720px]">
+                        <thead>
+                          <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500 font-semibold">
+                            <th className="py-3 px-3 text-center w-12">#</th>
+                            <th className="py-3 px-3">Date &amp; Time</th>
+                            <th className="py-3 px-3">Items Sold</th>
+                            <th className="py-3 px-3">Unit</th>
+                            <th className="py-3 px-3 text-right">Qty</th>
+                            <th className="py-3 px-3 text-right">Amount</th>
+                            <th className="py-3 px-3 text-center">Payment</th>
+                            <th className="py-3 px-3">Staff</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {saleRows.map((row, idx) => (
+                            <tr
+                              key={row.id || idx}
+                              className="hover:bg-emerald-50/40 transition-colors"
+                            >
+                              <td className="py-3 px-3 text-center font-mono text-slate-500">
+                                {row.index}
+                              </td>
+                              <td className="py-3 px-3 text-slate-600 font-mono text-xs whitespace-nowrap">
+                                {row.dateTime}
+                              </td>
+                              <td className="py-3 px-3 text-slate-900 font-medium">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span>{row.productName}</span>
+                                  <span
+                                    className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold border shrink-0 ${
+                                      row.sourceType === 'invoice'
+                                        ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                        : 'bg-slate-100 text-slate-600 border-slate-200'
+                                    }`}
+                                  >
+                                    {row.sourceType === 'invoice' ? 'Invoice' : 'POS'}
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="py-3 px-3 text-slate-600 font-mono text-xs">
+                                {row.unit}
+                              </td>
+                              <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-800">
+                                {row.quantity.toLocaleString('en-US')}
+                              </td>
+                              <td className="py-3 px-3 text-right font-mono tabular-nums font-bold text-slate-900 whitespace-nowrap">
+                                {formatCurrency(row.amount, symbol)}
+                              </td>
+                              <td className="py-3 px-3 text-center whitespace-nowrap">
+                                <span
+                                  className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] font-semibold ${getPaymentPillClass(
+                                    row.paymentMethod
+                                  )}`}
+                                >
+                                  {row.paymentMethod}
+                                </span>
+                              </td>
+                              <td className="py-3 px-3 font-medium text-slate-800 whitespace-nowrap">
+                                {row.staffName}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                        <tfoot>
+                          <tr className="border-t-2 border-slate-200 bg-slate-50/90 font-bold text-slate-900">
+                            <td className="py-3 px-3 text-center text-xs uppercase tracking-wide text-slate-500">
+                              Total
+                            </td>
+                            <td className="py-3 px-3 font-mono text-slate-400">--</td>
+                            <td className="py-3 px-3 text-xs text-slate-600">
+                              {saleRows.length} receipt{saleRows.length === 1 ? '' : 's'}
+                            </td>
+                            <td className="py-3 px-3 font-mono text-slate-400">--</td>
+                            <td className="py-3 px-3 text-right font-mono tabular-nums">
+                              {totalQuantitySold.toLocaleString('en-US')}
+                            </td>
+                            <td className="py-3 px-3 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">
+                              {formatCurrency(reportData.totalSales, symbol)}
+                            </td>
+                            <td className="py-3 px-3 text-center text-xs text-slate-500">
+                              --
+                            </td>
+                            <td className="py-3 px-3 text-xs text-slate-600 whitespace-nowrap">
+                              {distinctStaffCount} staff
+                            </td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </div>
+                  </>
+                )}
+              </div>
+            </>
+          );
+        })()}
+
+        {/* 5. Product Transfers Reconciliation (Stock Movement — Excluded from Cash/Sales Revenue) */}
+        <div className="pt-2">
           <TransferReconciliationCard
             summary={transferReconciliation}
             currencySymbol={symbol}
@@ -948,10 +1311,10 @@ export const SalesSummaryPage: React.FC<SalesSummaryPageProps> = ({
           />
         </div>
 
-        {/* 4. Document Footer */}
-        <div className="pt-8 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
+        {/* 6. Subtle Report Footer */}
+        <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
           <span>Powered By SmartMind POS</span>
-          <span>Page 1 of 1</span>
+          <span>{reportDateRangeDmy}</span>
           <span>www.smartmindpos.ng</span>
         </div>
       </section>

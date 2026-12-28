@@ -1,9 +1,14 @@
 import type {
   DebtTransaction,
+  Invoice,
   ProductTransfer,
   SaleTransaction,
   User,
 } from '../types/pos';
+import {
+  isDebtTransactionFromInvoice,
+  isReportableCommercialInvoice,
+} from './invoiceReporting';
 import { extractSaleDateYmd } from './posCalculations';
 import {
   extractTransferDateYmd,
@@ -28,6 +33,11 @@ export interface EndOfDayStaffRow {
   debtCashDeposits: number;
   debtPosDeposits: number;
   debtTransferDeposits: number;
+  invoiceCashPayments: number;
+  invoicePosPayments: number;
+  invoiceTransferPayments: number;
+  invoiceCountIssued: number;
+  invoiceTotalIssued: number;
   expectedCash: number;
   transfersOutUnits: number;
   transfersInUnits: number;
@@ -51,11 +61,18 @@ export interface EndOfDayReportData {
   posCardSales: number;
   bankTransferSales: number;
   creditSales: number;
-  // Debt Book deposits collected on this date
+  // Debt Book deposits collected on this date (excluding invoice payments)
   debtDepositsTotal: number;
   debtCashDeposits: number;
   debtPosDeposits: number;
   debtTransferDeposits: number;
+  // Commercial invoices issued & payments collected on this date
+  invoiceCountIssued: number;
+  invoiceTotalIssued: number;
+  invoicePaymentsTotal: number;
+  invoiceCashPayments: number;
+  invoicePosPayments: number;
+  invoiceTransferPayments: number;
   // Total expected tenders to reconcile against physical cash & POS slips
   totalExpectedCash: number;
   totalExpectedPosCard: number;
@@ -108,6 +125,7 @@ export function buildEndOfDayReportData(params: {
   sales: SaleTransaction[];
   debtTransactions: DebtTransaction[];
   transfers: ProductTransfer[];
+  invoices?: Invoice[];
   businessUsers?: User[];
   dateYmd: string;
   staffUserId?: string;
@@ -118,6 +136,7 @@ export function buildEndOfDayReportData(params: {
     sales,
     debtTransactions,
     transfers,
+    invoices = [],
     businessUsers = [],
     dateYmd,
     staffUserId = 'all',
@@ -145,6 +164,11 @@ export function buildEndOfDayReportData(params: {
       debtCashDeposits: 0,
       debtPosDeposits: 0,
       debtTransferDeposits: 0,
+      invoiceCashPayments: 0,
+      invoicePosPayments: 0,
+      invoiceTransferPayments: 0,
+      invoiceCountIssued: 0,
+      invoiceTotalIssued: 0,
       expectedCash: 0,
       transfersOutUnits: 0,
       transfersInUnits: 0,
@@ -216,7 +240,97 @@ export function buildEndOfDayReportData(params: {
     addPaymentAmounts(sale, row);
   }
 
-  // 2. Process Debt Book Deposits collected on dateYmd
+  // 2a. Process Commercial Invoices issued & invoice payments collected on dateYmd
+  const shopCommercialInvoices = invoices.filter(
+    (inv) =>
+      inv.shopId === shopId &&
+      inv.businessId === businessId &&
+      isReportableCommercialInvoice(inv)
+  );
+
+  let invoiceCountIssued = 0;
+  let invoiceTotalIssued = 0;
+  let invoiceCashPayments = 0;
+  let invoicePosPayments = 0;
+  let invoiceTransferPayments = 0;
+
+  const addInvoiceTender = (
+    method: string | undefined,
+    amount: number,
+    row: EndOfDayStaffRow
+  ) => {
+    const amt = Math.max(0, amount || 0);
+    if (amt <= 0) return;
+    if (method === 'pos_card') {
+      invoicePosPayments = round2(invoicePosPayments + amt);
+      row.invoicePosPayments = round2(row.invoicePosPayments + amt);
+    } else if (method === 'bank_transfer') {
+      invoiceTransferPayments = round2(invoiceTransferPayments + amt);
+      row.invoiceTransferPayments = round2(row.invoiceTransferPayments + amt);
+    } else {
+      invoiceCashPayments = round2(invoiceCashPayments + amt);
+      row.invoiceCashPayments = round2(row.invoiceCashPayments + amt);
+    }
+  };
+
+  for (const inv of shopCommercialInvoices) {
+    const invDate = extractTransferDateYmd(inv.createdAt || inv.issueDate);
+    const creatorMatches =
+      !staffUserId ||
+      staffUserId === 'all' ||
+      inv.createdByUserId === staffUserId ||
+      inv.createdByName === staffUserId;
+
+    if (invDate === dateYmd && creatorMatches) {
+      invoiceCountIssued += 1;
+      invoiceTotalIssued = round2(invoiceTotalIssued + (inv.totalAmount || 0));
+      const creatorRow = ensureStaffRow(
+        inv.createdByUserId || 'staff',
+        inv.createdByName || 'Staff'
+      );
+      creatorRow.invoiceCountIssued += 1;
+      creatorRow.invoiceTotalIssued = round2(
+        creatorRow.invoiceTotalIssued + (inv.totalAmount || 0)
+      );
+    }
+
+    const payments = inv.payments ?? [];
+    if (payments.length > 0) {
+      for (const pmt of payments) {
+        const pmtDate = extractTransferDateYmd(pmt.recordedAt);
+        if (pmtDate !== dateYmd) continue;
+
+        const pmtRecorderMatches =
+          !staffUserId ||
+          staffUserId === 'all' ||
+          pmt.recordedByUserId === staffUserId ||
+          pmt.recordedByName === staffUserId;
+        if (!pmtRecorderMatches) continue;
+
+        const recorderRow = ensureStaffRow(
+          pmt.recordedByUserId || inv.createdByUserId || 'staff',
+          pmt.recordedByName || inv.createdByName || 'Staff'
+        );
+
+        if (Array.isArray(pmt.paymentSplits) && pmt.paymentSplits.length > 0) {
+          for (const sp of pmt.paymentSplits) {
+            addInvoiceTender(sp.method, sp.amount, recorderRow);
+          }
+        } else {
+          addInvoiceTender(pmt.paymentMethod, pmt.amount, recorderRow);
+        }
+      }
+    } else if ((inv.amountPaid || 0) > 0 && invDate === dateYmd && creatorMatches) {
+      // Legacy fallback: amountPaid recorded with no payments[] entry
+      const creatorRow = ensureStaffRow(
+        inv.createdByUserId || 'staff',
+        inv.createdByName || 'Staff'
+      );
+      addInvoiceTender('cash', inv.amountPaid, creatorRow);
+    }
+  }
+
+  // 2b. Process Debt Book Deposits collected on dateYmd (excluding invoice payments to prevent double-counting)
   let debtCashDeposits = 0;
   let debtPosDeposits = 0;
   let debtTransferDeposits = 0;
@@ -224,6 +338,7 @@ export function buildEndOfDayReportData(params: {
   for (const tx of debtTransactions) {
     if (tx.shopId !== shopId || tx.businessId !== businessId) continue;
     if (tx.type !== 'deposit' || (tx.amount || 0) <= 0) continue;
+    if (isDebtTransactionFromInvoice(tx, shopCommercialInvoices)) continue;
 
     const txDate = extractTransferDateYmd(tx.createdAt);
     if (txDate !== dateYmd) continue;
@@ -276,7 +391,9 @@ export function buildEndOfDayReportData(params: {
   const staffRows = Array.from(staffMap.values())
     .map((row) => ({
       ...row,
-      expectedCash: round2(row.cashSales + row.debtCashDeposits),
+      expectedCash: round2(
+        row.cashSales + row.invoiceCashPayments + row.debtCashDeposits
+      ),
     }))
     .sort((a, b) => b.netSales - a.netSales || a.staffName.localeCompare(b.staffName));
 
@@ -289,10 +406,19 @@ export function buildEndOfDayReportData(params: {
   const debtDepositsTotal = round2(
     debtCashDeposits + debtPosDeposits + debtTransferDeposits
   );
-  const totalExpectedCash = round2(paymentTotals.cashSales + debtCashDeposits);
-  const totalExpectedPosCard = round2(paymentTotals.posCardSales + debtPosDeposits);
+  const invoicePaymentsTotal = round2(
+    invoiceCashPayments + invoicePosPayments + invoiceTransferPayments
+  );
+  const totalExpectedCash = round2(
+    paymentTotals.cashSales + invoiceCashPayments + debtCashDeposits
+  );
+  const totalExpectedPosCard = round2(
+    paymentTotals.posCardSales + invoicePosPayments + debtPosDeposits
+  );
   const totalExpectedBankTransfer = round2(
-    paymentTotals.bankTransferSales + debtTransferDeposits
+    paymentTotals.bankTransferSales +
+      invoiceTransferPayments +
+      debtTransferDeposits
   );
   const totalExpectedCollected = round2(
     totalExpectedCash + totalExpectedPosCard + totalExpectedBankTransfer
@@ -326,6 +452,12 @@ export function buildEndOfDayReportData(params: {
     debtCashDeposits,
     debtPosDeposits,
     debtTransferDeposits,
+    invoiceCountIssued,
+    invoiceTotalIssued,
+    invoicePaymentsTotal,
+    invoiceCashPayments,
+    invoicePosPayments,
+    invoiceTransferPayments,
     totalExpectedCash,
     totalExpectedPosCard,
     totalExpectedBankTransfer,

@@ -20,9 +20,11 @@ import {
   Check,
   Loader2,
   Download,
+  AlertCircle,
 } from 'lucide-react';
 import {
   Business,
+  Invoice,
   PaymentMethod,
   Product,
   SaleTransaction,
@@ -30,6 +32,7 @@ import {
   TransactionStatus,
   User,
 } from '../types/pos';
+import { convertCommercialInvoicesToSaleTransactions } from '../utils/invoiceReporting';
 import {
   extractSaleDateYmd,
   extractSalePaymentSplits,
@@ -55,6 +58,7 @@ interface SalesHistoryPageProps {
   business: Business;
   shop: Shop;
   shopSales: SaleTransaction[];
+  shopInvoices?: Invoice[];
   businessUsers?: User[];
   shopProducts?: Product[];
   currentUser?: User;
@@ -80,6 +84,7 @@ export const SalesHistoryPage: React.FC<SalesHistoryPageProps> = ({
   business,
   shop,
   shopSales,
+  shopInvoices = [],
   businessUsers = [],
   shopProducts = [],
   currentUser,
@@ -124,22 +129,31 @@ export const SalesHistoryPage: React.FC<SalesHistoryPageProps> = ({
   const [statusFilter, setStatusFilter] = useState<'all' | TransactionStatus>(
     () => savedDraft?.statusFilter ?? 'all'
   );
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'pos' | 'invoice'>(
+    () => savedDraft?.sourceFilter ?? 'all'
+  );
   const [datePreset, setDatePreset] = useState<SalesDateRangePreset>(
     () => savedDraft?.datePreset ?? 'all'
   );
   const [startDate, setStartDate] = useState<string>(() => {
-    if (savedDraft?.datePreset === 'today') return getTodayYmd();
-    if (savedDraft?.datePreset === 'yesterday') {
-      return getDateRangeBoundsForPreset('yesterday', getTodayYmd()).startDate;
+    if (savedDraft?.datePreset && savedDraft.datePreset !== 'custom') {
+      return getDateRangeBoundsForPreset(savedDraft.datePreset, getTodayYmd())
+        .startDate;
     }
-    return savedDraft?.startDate ?? '';
+    if (savedDraft?.datePreset === 'custom') {
+      return savedDraft?.startDate ?? '';
+    }
+    return '';
   });
   const [endDate, setEndDate] = useState<string>(() => {
-    if (savedDraft?.datePreset === 'today') return getTodayYmd();
-    if (savedDraft?.datePreset === 'yesterday') {
-      return getDateRangeBoundsForPreset('yesterday', getTodayYmd()).endDate;
+    if (savedDraft?.datePreset && savedDraft.datePreset !== 'custom') {
+      return getDateRangeBoundsForPreset(savedDraft.datePreset, getTodayYmd())
+        .endDate;
     }
-    return savedDraft?.endDate ?? '';
+    if (savedDraft?.datePreset === 'custom') {
+      return savedDraft?.endDate ?? '';
+    }
+    return '';
   });
   const [sortOrder, setSortOrder] = useState<SalesDateSortOrder>(
     () => savedDraft?.sortOrder ?? 'date_desc'
@@ -152,6 +166,7 @@ export const SalesHistoryPage: React.FC<SalesHistoryPageProps> = ({
         userFilter,
         paymentFilter,
         statusFilter,
+        sourceFilter,
         datePreset,
         startDate,
         endDate,
@@ -168,6 +183,7 @@ export const SalesHistoryPage: React.FC<SalesHistoryPageProps> = ({
     userFilter,
     paymentFilter,
     statusFilter,
+    sourceFilter,
     datePreset,
     startDate,
     endDate,
@@ -185,9 +201,25 @@ export const SalesHistoryPage: React.FC<SalesHistoryPageProps> = ({
   const [reprintDispatched, setReprintDispatched] = useState<boolean>(false);
   const [isReprinting, setIsReprinting] = useState<boolean>(false);
 
+  const invoiceTransactions = useMemo(
+    () => convertCommercialInvoicesToSaleTransactions(shopInvoices, shop.code),
+    [shopInvoices, shop.code]
+  );
+
+  const allTransactions = useMemo(
+    () => [...shopSales, ...invoiceTransactions],
+    [shopSales, invoiceTransactions]
+  );
+
+  const sourceScopedTransactions = useMemo(() => {
+    if (sourceFilter === 'pos') return shopSales;
+    if (sourceFilter === 'invoice') return invoiceTransactions;
+    return allTransactions;
+  }, [sourceFilter, shopSales, invoiceTransactions, allTransactions]);
+
   const shopUsers = useMemo(
-    () => getShopSalesUsers(shopSales, businessUsers, shop.id, business.id),
-    [shopSales, businessUsers, shop.id, business.id]
+    () => getShopSalesUsers(allTransactions, businessUsers, shop.id, business.id),
+    [allTransactions, businessUsers, shop.id, business.id]
   );
 
   const selectedUserObj = useMemo(
@@ -200,7 +232,7 @@ export const SalesHistoryPage: React.FC<SalesHistoryPageProps> = ({
 
   const filteredSales = useMemo(
     () =>
-      filterAndSortSalesHistory(shopSales, {
+      filterAndSortSalesHistory(sourceScopedTransactions, {
         searchQuery,
         userId: userFilter,
         paymentFilter,
@@ -210,7 +242,7 @@ export const SalesHistoryPage: React.FC<SalesHistoryPageProps> = ({
         sortOrder,
       }),
     [
-      shopSales,
+      sourceScopedTransactions,
       searchQuery,
       userFilter,
       paymentFilter,
@@ -222,7 +254,7 @@ export const SalesHistoryPage: React.FC<SalesHistoryPageProps> = ({
   );
 
   const [selectedSale, setSelectedSale] = useState<SaleTransaction | null>(
-    () => initialSelectedSale ?? filteredSales[0] ?? shopSales[0] ?? null
+    () => initialSelectedSale ?? filteredSales[0] ?? allTransactions[0] ?? null
   );
 
   // Keep selectedSale synchronized when initialSelectedSale is passed or filtered list changes
@@ -302,6 +334,7 @@ export const SalesHistoryPage: React.FC<SalesHistoryPageProps> = ({
     userFilter !== 'all' ||
     paymentFilter !== 'all' ||
     statusFilter !== 'all' ||
+    sourceFilter !== 'all' ||
     Boolean(startDate) ||
     Boolean(endDate) ||
     datePreset !== 'all' ||
@@ -312,6 +345,7 @@ export const SalesHistoryPage: React.FC<SalesHistoryPageProps> = ({
     setUserFilter('all');
     setPaymentFilter('all');
     setStatusFilter('all');
+    setSourceFilter('all');
     setDatePreset('all');
     setStartDate('');
     setEndDate('');
@@ -472,6 +506,19 @@ export const SalesHistoryPage: React.FC<SalesHistoryPageProps> = ({
                 <option value="amount_asc">Amount: Lowest First</option>
               </select>
             </div>
+
+            <select
+              aria-label="Filter by transaction source"
+              value={sourceFilter}
+              onChange={(e) =>
+                setSourceFilter(e.target.value as 'all' | 'pos' | 'invoice')
+              }
+              className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-slate-800 font-medium"
+            >
+              <option value="all">All Sources</option>
+              <option value="pos">POS Receipts</option>
+              <option value="invoice">Commercial Invoices</option>
+            </select>
 
             <select
               aria-label="Filter by payment method"
@@ -821,6 +868,25 @@ export const SalesHistoryPage: React.FC<SalesHistoryPageProps> = ({
               </button>
             </div>
           </div>
+          {filteredSales.length < allTransactions.length && allTransactions.length > 0 && (
+            <div className="mx-3 mt-3 sm:mx-4 px-3.5 py-2.5 rounded-xl border border-amber-200 bg-amber-50 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>
+                  Showing <strong className="font-mono">{filteredSales.length}</strong> of{' '}
+                  <strong className="font-mono">{allTransactions.length}</strong> transactions — Active filters applied.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold transition-colors cursor-pointer shrink-0"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Show All</span>
+              </button>
+            </div>
+          )}
           {filteredSales.length === 0 ? (
             <div className="p-10 text-center space-y-2">
               <p className="text-sm font-semibold text-slate-800">
@@ -856,9 +922,32 @@ export const SalesHistoryPage: React.FC<SalesHistoryPageProps> = ({
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div>
-                          <p className="font-mono font-bold text-slate-900 text-sm">
-                            {sale.receiptNumber}
-                          </p>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <p className="font-mono font-bold text-slate-900 text-sm">
+                              {sale.receiptNumber}
+                            </p>
+                            {sale.sourceType === 'invoice' && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                Invoice
+                              </span>
+                            )}
+                          </div>
+                          {sale.sourceType === 'invoice' && sale.creditCustomerName && (
+                            <p className="text-[11px] text-indigo-700 font-medium mt-0.5">
+                              {sale.creditCustomerName}
+                            </p>
+                          )}
+                          {sale.items && sale.items.length > 0 && (
+                            <p className="text-[11px] text-slate-600 mt-0.5 line-clamp-1">
+                              {sale.items
+                                .map((i) =>
+                                  i.quantity > 1
+                                    ? `${i.productName} (x${i.quantity})`
+                                    : i.productName
+                                )
+                                .join(', ')}
+                            </p>
+                          )}
                           <p className="text-xs text-slate-500 font-mono mt-0.5">
                             {saleDateOnly || sale.createdAt} · {sale.cashierName}
                           </p>
@@ -996,8 +1085,40 @@ export const SalesHistoryPage: React.FC<SalesHistoryPageProps> = ({
                               : 'hover:bg-slate-50/80'
                           }`}
                         >
-                          <td className="py-3.5 px-2.5 font-mono font-bold text-slate-900 whitespace-nowrap">
-                            {sale.receiptNumber}
+                          <td className="py-3.5 px-2.5 font-mono font-bold text-slate-900">
+                            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                              <span>{sale.receiptNumber}</span>
+                              {sale.sourceType === 'invoice' && (
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded font-sans text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                  Invoice
+                                </span>
+                              )}
+                            </span>
+                            {sale.sourceType === 'invoice' && sale.creditCustomerName && (
+                              <span className="block font-sans font-medium text-[11px] text-indigo-700 mt-0.5 truncate max-w-[230px]">
+                                {sale.creditCustomerName}
+                              </span>
+                            )}
+                            {sale.items && sale.items.length > 0 && (
+                              <span
+                                className="block font-sans font-normal text-[11px] text-slate-500 mt-0.5 truncate max-w-[230px]"
+                                title={sale.items
+                                  .map((i) =>
+                                    i.quantity > 1
+                                      ? `${i.productName} (x${i.quantity})`
+                                      : i.productName
+                                  )
+                                  .join(', ')}
+                              >
+                                {sale.items
+                                  .map((i) =>
+                                    i.quantity > 1
+                                      ? `${i.productName} (x${i.quantity})`
+                                      : i.productName
+                                  )
+                                  .join(', ')}
+                              </span>
+                            )}
                           </td>
                           <td className="py-3.5 px-2.5 font-mono tabular-nums text-slate-600 whitespace-nowrap">
                             <span className="text-slate-900 font-medium">
@@ -1106,7 +1227,9 @@ export const SalesHistoryPage: React.FC<SalesHistoryPageProps> = ({
               <div className="flex items-start justify-between border-b border-slate-100 pb-3">
                 <div>
                   <span className="text-xs font-mono text-emerald-700 font-semibold">
-                    Receipt Detail · {shop.code}
+                    {selectedSale.sourceType === 'invoice'
+                      ? `Commercial Invoice · ${shop.code}`
+                      : `Receipt Detail · ${shop.code}`}
                   </span>
                   <h2 className="text-base font-display font-bold font-mono text-slate-900 mt-0.5">
                     {selectedSale.receiptNumber}
@@ -1154,6 +1277,27 @@ export const SalesHistoryPage: React.FC<SalesHistoryPageProps> = ({
                     {selectedSale.paymentReference || 'Cash Drawer'}
                   </p>
                 </div>
+                {selectedSale.sourceType === 'invoice' && (
+                  <>
+                    <div>
+                      <span className="text-slate-500">Customer</span>
+                      <p className="font-semibold text-slate-900 mt-0.5">
+                        {selectedSale.creditCustomerName || 'Walk-in Customer'}
+                      </p>
+                      {selectedSale.creditCustomerPhone && (
+                        <p className="font-mono text-[11px] text-slate-500">
+                          {selectedSale.creditCustomerPhone}
+                        </p>
+                      )}
+                    </div>
+                    <div>
+                      <span className="text-slate-500">Invoice Status</span>
+                      <p className="font-semibold text-indigo-700 capitalize mt-0.5">
+                        {(selectedSale.invoiceStatus || 'unpaid').replace('_', ' ')}
+                      </p>
+                    </div>
+                  </>
+                )}
               </div>
 
               {/* Line Items Table */}
@@ -1227,23 +1371,46 @@ export const SalesHistoryPage: React.FC<SalesHistoryPageProps> = ({
                   </span>
                 </div>
                 <div className="flex justify-between pt-2 border-t border-slate-100 text-sm font-display font-bold text-slate-900">
-                  <span>Receipt Total</span>
+                  <span>
+                    {selectedSale.sourceType === 'invoice'
+                      ? 'Invoice Total'
+                      : 'Receipt Total'}
+                  </span>
                   <span className="font-mono tabular-nums text-emerald-700">
                     {formatCurrency(selectedSale.totalAmount, symbol)}
                   </span>
                 </div>
-                <div className="flex justify-between text-slate-500 pt-1">
-                  <span>Amount Tendered</span>
-                  <span className="font-mono tabular-nums">
-                    {formatCurrency(selectedSale.amountTendered, symbol)}
-                  </span>
-                </div>
-                <div className="flex justify-between text-slate-500">
-                  <span>Change Given</span>
-                  <span className="font-mono tabular-nums">
-                    {formatCurrency(selectedSale.changeDue, symbol)}
-                  </span>
-                </div>
+                {selectedSale.sourceType === 'invoice' ? (
+                  <>
+                    <div className="flex justify-between text-emerald-700 font-semibold pt-1">
+                      <span>Amount Paid</span>
+                      <span className="font-mono tabular-nums">
+                        {formatCurrency(selectedSale.invoiceAmountPaid ?? selectedSale.amountTendered, symbol)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-rose-700 font-semibold">
+                      <span>Balance Remaining</span>
+                      <span className="font-mono tabular-nums">
+                        {formatCurrency(selectedSale.invoiceBalanceRemaining ?? 0, symbol)}
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex justify-between text-slate-500 pt-1">
+                      <span>Amount Tendered</span>
+                      <span className="font-mono tabular-nums">
+                        {formatCurrency(selectedSale.amountTendered, symbol)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-slate-500">
+                      <span>Change Given</span>
+                      <span className="font-mono tabular-nums">
+                        {formatCurrency(selectedSale.changeDue, symbol)}
+                      </span>
+                    </div>
+                  </>
+                )}
               </div>
 
               {/* Receipt Reprint Control (Enforces Shop Printer Settings Policy) */}

@@ -1245,6 +1245,7 @@ export function generateEndOfDayZReportHtml(options: {
   ${report.totalTax > 0 ? `<div class="row"><span>VAT / Tax:</span><span>${escapeHtml(formatCurrency(report.totalTax, symbol))}</span></div>` : ''}
   ${report.totalVipSurcharge > 0 ? `<div class="row"><span>VIP Surcharge:</span><span>${escapeHtml(formatCurrency(report.totalVipSurcharge, symbol))}</span></div>` : ''}
   ${report.totalRefunds > 0 ? `<div class="row"><span>Returns (${report.returnedReceiptsCount}):</span><span>-${escapeHtml(formatCurrency(report.totalRefunds, symbol))}</span></div>` : ''}
+  ${report.invoiceCountIssued > 0 ? `<div class="row"><span>Commercial Invoices (${report.invoiceCountIssued}):</span><span>${escapeHtml(formatCurrency(report.invoiceTotalIssued, symbol))}</span></div>` : ''}
   <div class="row bold"><span>NET SALES:</span><span>${escapeHtml(formatCurrency(report.netSales, symbol))}</span></div>
 
   <div class="divider"></div>
@@ -1253,6 +1254,18 @@ export function generateEndOfDayZReportHtml(options: {
   <div class="row"><span>POS / Card Sales:</span><span>${escapeHtml(formatCurrency(report.posCardSales, symbol))}</span></div>
   <div class="row"><span>Bank Transfer Sales:</span><span>${escapeHtml(formatCurrency(report.bankTransferSales, symbol))}</span></div>
   <div class="row"><span>Credit Sales (Debt):</span><span>${escapeHtml(formatCurrency(report.creditSales, symbol))}</span></div>
+  ${
+    report.invoicePaymentsTotal > 0
+      ? `
+    <div class="divider"></div>
+    <div class="section-title">INVOICE PAYMENTS COLLECTED</div>
+    ${report.invoiceCashPayments > 0 ? `<div class="row"><span>Cash Payments:</span><span>${escapeHtml(formatCurrency(report.invoiceCashPayments, symbol))}</span></div>` : ''}
+    ${report.invoicePosPayments > 0 ? `<div class="row"><span>POS / Card Payments:</span><span>${escapeHtml(formatCurrency(report.invoicePosPayments, symbol))}</span></div>` : ''}
+    ${report.invoiceTransferPayments > 0 ? `<div class="row"><span>Transfer Payments:</span><span>${escapeHtml(formatCurrency(report.invoiceTransferPayments, symbol))}</span></div>` : ''}
+    <div class="row bold"><span>Total Invoice Payments:</span><span>${escapeHtml(formatCurrency(report.invoicePaymentsTotal, symbol))}</span></div>
+  `
+      : ''
+  }
   ${
     report.debtDepositsTotal > 0
       ? `
