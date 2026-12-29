@@ -39,6 +39,10 @@ import {
 import { BarcodeCaptureModal } from '../components/inventory/BarcodeCaptureModal';
 import { ProductDetailsDrawer } from '../components/inventory/ProductDetailsDrawer';
 import {
+  canOverrideExpiredReturnWindow,
+  evaluateReceiptReturnWindow,
+} from '../utils/returnWindowPolicy';
+import {
   BarcodeLabelPaperFormat,
   generateUniqueShopBarcode,
   printBarcodeLabels,
@@ -106,8 +110,9 @@ interface ProductsInventoryPageProps {
   onProcessReceiptReturn?: (
     saleId: string,
     updatedQuantitiesByLineId: Record<string, number>,
-    reason: string
-  ) => void;
+    reason: string,
+    options?: { ownerOverride?: boolean }
+  ) => boolean | void;
   onAddCategory: (name: string, description: string) => ProductCategory;
   onAddUnit: (name: string, abbreviation: string) => UnitOfMeasurement;
   onDeduplicateProducts?: (shopId: string) => Promise<{ mergedCount: number; removedCount: number }>;
@@ -283,6 +288,7 @@ export const ProductsInventoryPage: React.FC<ProductsInventoryPageProps> = ({
   const [selectedReturnReceiptId, setSelectedReturnReceiptId] = useState<
     string | null
   >(null);
+  const [returnOwnerOverride, setReturnOwnerOverride] = useState<boolean>(false);
   const [returnEditedQuantities, setReturnEditedQuantities] = useState<
     Record<string, number>
   >({});
@@ -841,11 +847,13 @@ export const ProductsInventoryPage: React.FC<ProductsInventoryPageProps> = ({
       initialMap[line.id] = line.quantity;
     });
     setReturnEditedQuantities(initialMap);
+    setReturnOwnerOverride(false);
     setReturnError(null);
   };
 
   const handleReturnReceiptInputChange = (value: string) => {
     setReturnReceiptQuery(value);
+    setReturnOwnerOverride(false);
     setReturnError(null);
     const matched = findReceiptByNumber(shopSales, value);
     if (matched) {
@@ -882,6 +890,25 @@ export const ProductsInventoryPage: React.FC<ProductsInventoryPageProps> = ({
     );
   }, [activeReturnReceipt, returnEditedQuantities]);
 
+  const returnWindowEval = useMemo(
+    () =>
+      activeReturnReceipt
+        ? evaluateReceiptReturnWindow(
+            activeReturnReceipt.createdAt,
+            shop.returnWindowDays
+          )
+        : null,
+    [activeReturnReceipt, shop.returnWindowDays]
+  );
+
+  const isOwnerOverrideAllowed = canOverrideExpiredReturnWindow(currentUser);
+  const isReturnBlockedByWindow = Boolean(
+    returnWindowEval?.isExpired &&
+      (!isOwnerOverrideAllowed ||
+        !returnOwnerOverride ||
+        !returnReasonInput.trim())
+  );
+
   const handleConfirmReceiptReturn = (
     e: React.FormEvent,
     closeModalOnSuccess: boolean
@@ -897,13 +924,35 @@ export const ProductsInventoryPage: React.FC<ProductsInventoryPageProps> = ({
       );
       return;
     }
+    if (returnWindowEval?.isExpired) {
+      if (!isOwnerOverrideAllowed) {
+        setReturnError(
+          `${returnWindowEval.statusLabel} Only the Business Owner can override an expired return window.`
+        );
+        return;
+      }
+      if (!returnOwnerOverride) {
+        setReturnError(
+          `${returnWindowEval.statusLabel} Check Business Owner Override to authorize this return.`
+        );
+        return;
+      }
+      if (!returnReasonInput.trim()) {
+        setReturnError(
+          'A return reason is required when overriding an expired return window.'
+        );
+        return;
+      }
+    }
 
     if (onProcessReceiptReturn) {
-      onProcessReceiptReturn(
+      const ok = onProcessReceiptReturn(
         activeReturnReceipt.id,
         returnEditedQuantities,
-        returnReasonInput.trim() || 'Customer receipt return'
+        returnReasonInput.trim() || 'Customer receipt return',
+        { ownerOverride: returnOwnerOverride }
       );
+      if (ok === false) return;
     } else {
       returnCalculation.returnedItems.forEach((retItem) => {
         onRecordStockAdjustment(
@@ -929,6 +978,7 @@ export const ProductsInventoryPage: React.FC<ProductsInventoryPageProps> = ({
       nextMap[line.id] = line.quantity;
     });
     setReturnEditedQuantities(nextMap);
+    setReturnOwnerOverride(false);
     setReturnError(null);
 
     if (closeModalOnSuccess) {
@@ -1081,6 +1131,44 @@ export const ProductsInventoryPage: React.FC<ProductsInventoryPageProps> = ({
                 </strong>
               </div>
             </div>
+
+            {returnWindowEval?.hasLimit && !returnWindowEval.isExpired && (
+              <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-[11px] font-semibold flex items-center gap-2">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span>{returnWindowEval.statusLabel}</span>
+              </div>
+            )}
+
+            {returnWindowEval?.isExpired && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 space-y-2">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold text-xs">Return Window Expired</p>
+                    <p className="text-[11px] text-rose-800 mt-0.5">
+                      {returnWindowEval.statusLabel}
+                    </p>
+                  </div>
+                </div>
+                {isOwnerOverrideAllowed ? (
+                  <label className="flex items-center gap-2 pt-1.5 border-t border-rose-200 text-[11px] font-semibold text-rose-950 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={returnOwnerOverride}
+                      onChange={(e) => setReturnOwnerOverride(e.target.checked)}
+                      className="rounded border-rose-300 text-rose-600 focus:ring-rose-500"
+                    />
+                    <span>
+                      Authorize expired return as Business Owner (return reason required)
+                    </span>
+                  </label>
+                ) : (
+                  <p className="pt-1.5 border-t border-rose-200 text-[11px] font-semibold text-rose-700">
+                    Only the Business Owner can override an expired return window.
+                  </p>
+                )}
+              </div>
+            )}
 
             {/* Editable Items Table */}
             <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
@@ -1298,7 +1386,11 @@ export const ProductsInventoryPage: React.FC<ProductsInventoryPageProps> = ({
               )}
               <button
                 type="submit"
-                disabled={!returnCalculation || returnCalculation.totalReturnedUnits <= 0}
+                disabled={
+                  !returnCalculation ||
+                  returnCalculation.totalReturnedUnits <= 0 ||
+                  isReturnBlockedByWindow
+                }
                 className="px-4 py-2 rounded-lg bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white font-semibold flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors"
               >
                 <RotateCcw className="w-3.5 h-3.5" />

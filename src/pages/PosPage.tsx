@@ -38,6 +38,10 @@ import {
   FileText,
 } from 'lucide-react';
 import {
+  canOverrideExpiredReturnWindow,
+  evaluateReceiptReturnWindow,
+} from '../utils/returnWindowPolicy';
+import {
   Business,
   CartItem,
   DebtCustomer,
@@ -113,8 +117,9 @@ interface PosPageProps {
   onProcessReceiptReturn?: (
     saleId: string,
     updatedQuantitiesByLineId: Record<string, number>,
-    reason: string
-  ) => void;
+    reason: string,
+    options?: { ownerOverride?: boolean }
+  ) => boolean | void;
   onAddDebtCustomer: (input: CreateDebtCustomerInput) => DebtCustomer;
   onRecordDebtTransaction: (
     customerId: string,
@@ -419,6 +424,8 @@ export const PosPage: React.FC<PosPageProps> = ({
     'Customer return with receipt at POS counter'
   );
   const [posReturnBanner, setPosReturnBanner] = useState<string | null>(null);
+  const [posReturnOwnerOverride, setPosReturnOwnerOverride] =
+    useState<boolean>(false);
 
   // Camera Barcode Scanner Modal State
   const [cameraScannerOpen, setCameraScannerOpen] = useState<boolean>(false);
@@ -1498,6 +1505,19 @@ export const PosPage: React.FC<PosPageProps> = ({
           posReturnEditedQuantities
         )
       : null;
+    const posReturnWindowEval = activePosReturnSale
+      ? evaluateReceiptReturnWindow(
+          activePosReturnSale.createdAt,
+          shop.returnWindowDays
+        )
+      : null;
+    const isOwnerOverrideAllowed = canOverrideExpiredReturnWindow(currentUser);
+    const isReturnBlockedByWindow = Boolean(
+      posReturnWindowEval?.isExpired &&
+        (!isOwnerOverrideAllowed ||
+          !posReturnOwnerOverride ||
+          !posReturnReason.trim())
+    );
 
     const selectPosReceipt = (sale: SaleTransaction) => {
       setPosReturnReceiptQuery(sale.receiptNumber);
@@ -1507,11 +1527,13 @@ export const PosPage: React.FC<PosPageProps> = ({
         initMap[l.id] = l.quantity;
       });
       setPosReturnEditedQuantities(initMap);
+      setPosReturnOwnerOverride(false);
       setPosReturnBanner(null);
     };
 
     const handlePosReturnReceiptInputChange = (val: string) => {
       setPosReturnReceiptQuery(val);
+      setPosReturnOwnerOverride(false);
       setPosReturnBanner(null);
       const found = findReceiptByNumber(shopSales, val);
       if (found) {
@@ -1563,7 +1585,10 @@ export const PosPage: React.FC<PosPageProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => setPosReturnModalOpen(false)}
+              onClick={() => {
+                setPosReturnOwnerOverride(false);
+                setPosReturnModalOpen(false);
+              }}
               aria-label="Close return modal"
               className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/50 cursor-pointer"
             >
@@ -1645,6 +1670,46 @@ export const PosPage: React.FC<PosPageProps> = ({
                     </span>
                   </div>
                 </div>
+
+                {posReturnWindowEval?.hasLimit && !posReturnWindowEval.isExpired && (
+                  <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-[11px] font-semibold flex items-center gap-2">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span>{posReturnWindowEval.statusLabel}</span>
+                  </div>
+                )}
+
+                {posReturnWindowEval?.isExpired && (
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 space-y-2">
+                    <div className="flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-bold text-xs">Return Window Expired</p>
+                        <p className="text-[11px] text-rose-800 mt-0.5">
+                          {posReturnWindowEval.statusLabel}
+                        </p>
+                      </div>
+                    </div>
+                    {isOwnerOverrideAllowed ? (
+                      <label className="flex items-center gap-2 pt-1.5 border-t border-rose-200 text-[11px] font-semibold text-rose-950 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={posReturnOwnerOverride}
+                          onChange={(e) =>
+                            setPosReturnOwnerOverride(e.target.checked)
+                          }
+                          className="rounded border-rose-300 text-rose-600 focus:ring-rose-500"
+                        />
+                        <span>
+                          Authorize expired return as Business Owner (return reason required)
+                        </span>
+                      </label>
+                    ) : (
+                      <p className="pt-1.5 border-t border-rose-200 text-[11px] font-semibold text-rose-700">
+                        Only the Business Owner can override an expired return window.
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 <div className="border border-slate-200 rounded-xl overflow-x-auto">
                   <table className="w-full text-left border-collapse">
@@ -1753,28 +1818,39 @@ export const PosPage: React.FC<PosPageProps> = ({
             <div className="flex gap-2">
               <button
                 type="button"
-                onClick={() => setPosReturnModalOpen(false)}
+                onClick={() => {
+                  setPosReturnOwnerOverride(false);
+                  setPosReturnModalOpen(false);
+                }}
                 className="px-4 py-2 rounded-lg border border-slate-200 font-semibold text-slate-700 hover:bg-slate-100"
               >
                 Close
               </button>
               <button
                 type="button"
-                disabled={!posReturnCalc || posReturnCalc.totalReturnedUnits <= 0}
+                disabled={
+                  !posReturnCalc ||
+                  posReturnCalc.totalReturnedUnits <= 0 ||
+                  isReturnBlockedByWindow
+                }
                 onClick={() => {
                   if (!activePosReturnSale || !posReturnCalc) return;
+                  if (isReturnBlockedByWindow) return;
                   if (onProcessReceiptReturn) {
-                    onProcessReceiptReturn(
+                    const ok = onProcessReceiptReturn(
                       activePosReturnSale.id,
                       posReturnEditedQuantities,
-                      posReturnReason
+                      posReturnReason,
+                      { ownerOverride: posReturnOwnerOverride }
                     );
+                    if (ok === false) return;
                   }
                   const nextMap: Record<string, number> = {};
                   posReturnCalc.updatedSale.items.forEach((l) => {
                     nextMap[l.id] = l.quantity;
                   });
                   setPosReturnEditedQuantities(nextMap);
+                  setPosReturnOwnerOverride(false);
                   setPosReturnBanner(
                     `Processed return on Receipt #${activePosReturnSale.receiptNumber}: Returned +${posReturnCalc.totalReturnedUnits} unit(s) to inventory and reduced receipt by ${formatCurrency(posReturnCalc.totalRefundAmount, symbol)}.`
                   );

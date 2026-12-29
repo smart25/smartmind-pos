@@ -73,6 +73,10 @@ import {
   isProformaInvoice,
 } from './utils/invoiceStockAndProforma';
 import {
+  canOverrideExpiredReturnWindow,
+  evaluateReceiptReturnWindow,
+} from './utils/returnWindowPolicy';
+import {
   getBusinessSubscription,
   subscribeToBusinessSubscription,
   subscribeToPlatformBillingSettings,
@@ -4497,21 +4501,51 @@ useEffect(() => {
   const handleProcessReceiptReturn = (
     saleId: string,
     updatedQuantitiesByLineId: Record<string, number>,
-    reason: string
-  ) => {
+    reason: string,
+    options?: { ownerOverride?: boolean }
+  ): boolean => {
     if (isPlatformSupportMode) {
       setLiveErrorMessage('Receipt returns are not available in Platform Admin Support Mode.');
-      return;
+      return false;
     }
-    if (!activeShop) return;
+    if (!activeShop) return false;
     const targetSale = activeShopSales.find((s) => s.id === saleId);
-    if (!targetSale) return;
+    if (!targetSale) return false;
+
+    const windowEval = evaluateReceiptReturnWindow(
+      targetSale.createdAt,
+      activeShop.returnWindowDays
+    );
+    if (windowEval.isExpired) {
+      const overrideApproved =
+        Boolean(options?.ownerOverride) &&
+        canOverrideExpiredReturnWindow(currentUser) &&
+        Boolean(reason.trim());
+      if (!overrideApproved) {
+        setLiveErrorMessage(
+          `Return blocked: ${windowEval.statusLabel} ${
+            canOverrideExpiredReturnWindow(currentUser)
+              ? 'Check Business Owner Override and enter a return reason to proceed.'
+              : 'Only the Business Owner can authorize an expired return.'
+          }`
+        );
+        return false;
+      }
+    }
 
     const result = calculateReceiptReturnResult(
       targetSale,
       updatedQuantitiesByLineId
     );
-    if (result.returnedItems.length === 0) return;
+    if (result.returnedItems.length === 0) return false;
+
+    const effectiveReasonPrefix =
+      windowEval.isExpired && options?.ownerOverride
+        ? `[OWNER OVERRIDE — Expired ${windowEval.daysElapsed}d/${windowEval.returnWindowDays}d window] `
+        : '';
+    const effectiveReason = `${effectiveReasonPrefix}${
+      reason.trim() || 'Customer receipt return'
+    }`;
 
     const nowFormatted = formatPosTimestamp();
 
@@ -4546,9 +4580,7 @@ useEffect(() => {
         quantityDelta: retItem.returnedQuantity,
         previousQuantity: baseStock,
         newQuantity: nextStock,
-        reason: `Receipt #${targetSale.receiptNumber} Return: Reduced qty from ${retItem.originalQuantity} to ${retItem.remainingQuantity} (+${retItem.returnedQuantity} returned) — ${
-          reason.trim() || 'Customer receipt return'
-        }`,
+        reason: `Receipt #${targetSale.receiptNumber} Return: Reduced qty from ${retItem.originalQuantity} to ${retItem.remainingQuantity} (+${retItem.returnedQuantity} returned) — ${effectiveReason}`,
         performedByUserId: currentUser.id,
         performedByName: currentUser.fullName,
         createdAt: nowFormatted,
@@ -4587,7 +4619,7 @@ useEffect(() => {
           saleId,
           updatedSale: result.updatedSale,
           returnedItems: result.returnedItems,
-          reason,
+          reason: effectiveReason,
           supportSessionId:
             isPlatformSupportMode && activeSupportSession
               ? activeSupportSession.supportSessionId
@@ -4602,6 +4634,7 @@ useEffect(() => {
           );
         });
     }
+    return true;
   };
 
   const handleAddCategory = (
@@ -5096,6 +5129,8 @@ useEffect(() => {
         | 'enableKitchenOrderPrinting'
         | 'kitchenCategoryNames'
         | 'kitchenPrinterRouting'
+        | 'returnWindowDays'
+        | 'printReturnPolicyOnReceipt'
       >
     >
   ) => {

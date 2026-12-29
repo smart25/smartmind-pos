@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Calendar,
   Printer,
+  Download,
   Banknote,
   CreditCard,
   Landmark,
@@ -30,6 +31,7 @@ import {
 } from '../utils/posCalculations';
 import { buildEndOfDayReportData } from '../utils/endOfDayReport';
 import { printEndOfDayZReport } from '../utils/receiptPrinter';
+import { downloadEndOfDayPdf } from '../utils/pdfGenerator';
 import { TransferReconciliationCard } from '../components/reports/TransferReconciliationCard';
 
 interface EndOfDayPageProps {
@@ -195,6 +197,45 @@ export const EndOfDayPage: React.FC<EndOfDayPageProps> = ({
     }
   };
 
+  const handleDownloadPdf = (overrideStaffId?: string) => {
+    try {
+      const targetReport =
+        overrideStaffId && overrideStaffId !== selectedStaffId
+          ? buildEndOfDayReportData({
+              shopId: shop.id,
+              businessId: business.id,
+              sales: shopSales,
+              invoices: shopInvoices,
+              debtTransactions: shopDebtTransactions,
+              transfers,
+              businessUsers,
+              dateYmd: selectedDate,
+              staffUserId: overrideStaffId,
+            })
+          : report;
+
+      downloadEndOfDayPdf({
+        report: targetReport,
+        shop,
+        business,
+        generatedByName: currentUser.fullName,
+      });
+
+      setPrintStatus({
+        type: 'success',
+        message: `End of Day PDF downloaded (${targetReport.staffFilterLabel} · ${targetReport.dateYmd}).`,
+      });
+    } catch (err) {
+      setPrintStatus({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Could not download End of Day PDF.',
+      });
+    }
+  };
+
   return (
     <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-5">
       {/* Header & Controls */}
@@ -218,19 +259,29 @@ export const EndOfDayPage: React.FC<EndOfDayPageProps> = ({
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void handlePrintReport()}
-            disabled={isPrinting}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-sm transition cursor-pointer disabled:opacity-60 shrink-0"
-          >
-            {isPrinting ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <Printer className="w-4 h-4" />
-            )}
-            <span>Print End of Day (Z-Report)</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleDownloadPdf()}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition cursor-pointer shrink-0"
+            >
+              <Download className="w-4 h-4" />
+              <span>Download PDF</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handlePrintReport()}
+              disabled={isPrinting}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-sm transition cursor-pointer disabled:opacity-60 shrink-0"
+            >
+              {isPrinting ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Printer className="w-4 h-4" />
+              )}
+              <span>Print End of Day (Z-Report)</span>
+            </button>
+          </div>
         </div>
 
         {/* Date & Staff Filters */}
@@ -603,17 +654,31 @@ export const EndOfDayPage: React.FC<EndOfDayPageProps> = ({
                       {formatCurrency(row.netSales, symbol)}
                     </td>
                     <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void handlePrintReport(row.staffUserId);
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-900 hover:text-white text-slate-700 font-semibold text-[11px] transition cursor-pointer"
-                      >
-                        <Printer className="w-3 h-3" />
-                        <span>Print</span>
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDownloadPdf(row.staffUserId);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-600 hover:text-white text-emerald-800 border border-emerald-200 font-semibold text-[11px] transition cursor-pointer"
+                          title={`Download End of Day PDF for ${row.staffName}`}
+                        >
+                          <Download className="w-3 h-3" />
+                          <span>PDF</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handlePrintReport(row.staffUserId);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-900 hover:text-white text-slate-700 font-semibold text-[11px] transition cursor-pointer"
+                        >
+                          <Printer className="w-3 h-3" />
+                          <span>Print</span>
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}

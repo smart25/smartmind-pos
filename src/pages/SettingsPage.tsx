@@ -43,6 +43,10 @@ import {
 } from '../types/pos';
 import { PHASE_1_ARCHITECTURE_STATUS } from '../services/dataServiceContracts';
 import {
+  RETURN_WINDOW_PRESETS,
+  formatReturnPolicyReceiptNote,
+} from '../utils/returnWindowPolicy';
+import {
   BASE_CURRENCY_CODE,
   canActorResetUserPassword,
   DEFAULT_SHOP_PRINTER_SETTINGS,
@@ -87,6 +91,8 @@ interface SettingsPageProps {
         | 'enableKitchenOrderPrinting'
         | 'kitchenCategoryNames'
         | 'kitchenPrinterRouting'
+        | 'returnWindowDays'
+        | 'printReturnPolicyOnReceipt'
       >
     >
   ) => void;
@@ -205,6 +211,26 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       ? 'dedicated_printer'
       : 'same_as_receipt'
   );
+  const [returnWindowMode, setReturnWindowMode] = useState<
+    'none' | 'preset' | 'custom'
+  >(() => {
+    const val = activeShop.returnWindowDays;
+    if (val === null || val === undefined || !Number.isFinite(val) || val < 0) {
+      return 'none';
+    }
+    return RETURN_WINDOW_PRESETS.includes(Math.floor(val)) ? 'preset' : 'custom';
+  });
+  const [returnWindowDaysInput, setReturnWindowDaysInput] = useState<string>(
+    () => {
+      const val = activeShop.returnWindowDays;
+      if (val === null || val === undefined || !Number.isFinite(val) || val < 0) {
+        return '7';
+      }
+      return String(Math.floor(val));
+    }
+  );
+  const [printReturnPolicyOnReceipt, setPrintReturnPolicyOnReceipt] =
+    useState<boolean>(() => activeShop.printReturnPolicyOnReceipt ?? true);
   const [selectedCurrencyCode, setSelectedCurrencyCode] = useState<string>(
     business.currencyCode || BASE_CURRENCY_CODE
   );
@@ -285,6 +311,18 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         ? 'dedicated_printer'
         : 'same_as_receipt'
     );
+    const rw = activeShop.returnWindowDays;
+    if (rw === null || rw === undefined || !Number.isFinite(rw) || rw < 0) {
+      setReturnWindowMode('none');
+      setReturnWindowDaysInput('7');
+    } else {
+      const floored = Math.floor(rw);
+      setReturnWindowMode(
+        RETURN_WINDOW_PRESETS.includes(floored) ? 'preset' : 'custom'
+      );
+      setReturnWindowDaysInput(String(floored));
+    }
+    setPrintReturnPolicyOnReceipt(activeShop.printReturnPolicyOnReceipt ?? true);
   }, [
     activeShop.id,
     activeShop.enableTableTabs,
@@ -293,6 +331,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     activeShop.enableKitchenOrderPrinting,
     activeShop.kitchenCategoryNames,
     activeShop.kitchenPrinterRouting,
+    activeShop.returnWindowDays,
+    activeShop.printReturnPolicyOnReceipt,
     activeShop.category,
   ]);
 
@@ -931,6 +971,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       100,
       Math.max(0, parseFloat(vipSurchargePercentInput) || 0)
     );
+    const resolvedReturnWindowDays =
+      returnWindowMode === 'none'
+        ? null
+        : Math.min(
+            3650,
+            Math.max(0, Math.floor(Number(returnWindowDaysInput) || 0))
+          );
     onUpdateShopSettings(activeShop.id, {
       name: shopNameInput.trim() || activeShop.name,
       phone: shopPhoneInput.trim() || activeShop.phone,
@@ -944,6 +991,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       enableKitchenOrderPrinting,
       kitchenCategoryNames,
       kitchenPrinterRouting,
+      returnWindowDays: resolvedReturnWindowDays,
+      printReturnPolicyOnReceipt:
+        resolvedReturnWindowDays !== null ? printReturnPolicyOnReceipt : false,
     });
     if (enableKitchenOrderPrinting && kitchenPrinterRouting === 'dedicated_printer') {
       void onSavePrinterSettings(activeShop.id, printerSettings);
@@ -1602,6 +1652,150 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     </div>
                   )}
                 </div>
+
+                {/* Customer Return Window Policy */}
+                {(() => {
+                  const previewWindowDays =
+                    returnWindowMode === 'none'
+                      ? null
+                      : Math.min(
+                          3650,
+                          Math.max(
+                            0,
+                            Math.floor(Number(returnWindowDaysInput) || 0)
+                          )
+                        );
+                  const policyPillLabel =
+                    previewWindowDays === null
+                      ? 'No Limit'
+                      : previewWindowDays === 0
+                      ? 'Same Day Only'
+                      : `Within ${previewWindowDays} Day${previewWindowDays === 1 ? '' : 's'}`;
+                  const receiptPolicyPreview = formatReturnPolicyReceiptNote(
+                    previewWindowDays,
+                    printReturnPolicyOnReceipt
+                  );
+
+                  return (
+                    <div className="md:col-span-2 p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-semibold text-slate-800 text-sm">
+                              Customer Return Window Policy
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                                previewWindowDays === null
+                                  ? 'bg-slate-200 text-slate-700'
+                                  : 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                              }`}
+                            >
+                              {policyPillLabel}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            Set how many days after purchase a receipt remains eligible for returns at {activeShop.name}. Shop Managers are blocked after expiry; Business Owners can authorize an override with a logged reason.
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {RETURN_WINDOW_PRESETS.map((days) => {
+                          const isSelected =
+                            returnWindowMode === 'preset' &&
+                            Math.floor(Number(returnWindowDaysInput) || 0) === days;
+                          return (
+                            <button
+                              key={days}
+                              type="button"
+                              onClick={() => {
+                                setReturnWindowMode('preset');
+                                setReturnWindowDaysInput(String(days));
+                              }}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'bg-emerald-600 text-white shadow-xs'
+                                  : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
+                              }`}
+                            >
+                              {days === 0 ? 'Same Day (0)' : `${days} Days`}
+                            </button>
+                          );
+                        })}
+
+                        <button
+                          type="button"
+                          onClick={() => setReturnWindowMode('custom')}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                            returnWindowMode === 'custom'
+                              ? 'bg-emerald-600 text-white shadow-xs'
+                              : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          Custom
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setReturnWindowMode('none')}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                            returnWindowMode === 'none'
+                              ? 'bg-slate-800 text-white shadow-xs'
+                              : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          No Limit
+                        </button>
+                      </div>
+
+                      {returnWindowMode === 'custom' && (
+                        <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center gap-3">
+                          <label
+                            htmlFor="shop-custom-return-days"
+                            className="text-xs font-semibold text-slate-700"
+                          >
+                            Custom Return Window (Days):
+                          </label>
+                          <input
+                            id="shop-custom-return-days"
+                            type="number"
+                            min={0}
+                            max={3650}
+                            step={1}
+                            value={returnWindowDaysInput}
+                            onChange={(e) => setReturnWindowDaysInput(e.target.value)}
+                            className="w-24 px-3 py-1.5 font-mono text-sm border border-emerald-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                          />
+                          <span className="text-[11px] text-slate-500">
+                            Enter 0 for same-day only, or up to 3650 days.
+                          </span>
+                        </div>
+                      )}
+
+                      {returnWindowMode !== 'none' && (
+                        <div className="pt-2 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={printReturnPolicyOnReceipt}
+                              onChange={(e) =>
+                                setPrintReturnPolicyOnReceipt(e.target.checked)
+                              }
+                              className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                            />
+                            <span>Print return policy on receipt footer</span>
+                          </label>
+                          {receiptPolicyPreview && (
+                            <span className="text-[11px] font-mono text-slate-600 bg-white border border-slate-200 rounded-md px-2.5 py-1">
+                              {receiptPolicyPreview}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Kitchen Order Ticket (KOT) Printing Setting */}
                 <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3">

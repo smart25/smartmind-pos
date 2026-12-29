@@ -1703,6 +1703,16 @@ export class FirestoreCloudStoreProvider implements LiveCloudStoreProvider {
         d.kitchenPrinterRouting === 'dedicated_printer'
           ? 'dedicated_printer'
           : 'same_as_receipt',
+      returnWindowDays:
+        typeof d.returnWindowDays === 'number' &&
+        Number.isFinite(d.returnWindowDays) &&
+        d.returnWindowDays >= 0
+          ? Math.floor(d.returnWindowDays)
+          : null,
+      printReturnPolicyOnReceipt:
+        typeof d.printReturnPolicyOnReceipt === 'boolean'
+          ? d.printReturnPolicyOnReceipt
+          : true,
       createdAt: d.createdAt || new Date().toISOString(),
       pendingSyncCount: 0,
       lastSyncedAt: d.updatedAt || 'Cloud Synced',
@@ -2527,6 +2537,18 @@ export class FirestoreCloudStoreProvider implements LiveCloudStoreProvider {
       shop.kitchenPrinterRouting === 'dedicated_printer'
     ) {
       payload.kitchenPrinterRouting = shop.kitchenPrinterRouting;
+    }
+    if (shop.returnWindowDays === null) {
+      payload.returnWindowDays = null;
+    } else if (
+      typeof shop.returnWindowDays === 'number' &&
+      Number.isFinite(shop.returnWindowDays) &&
+      shop.returnWindowDays >= 0
+    ) {
+      payload.returnWindowDays = Math.min(3650, Math.floor(shop.returnWindowDays));
+    }
+    if (typeof shop.printReturnPolicyOnReceipt === 'boolean') {
+      payload.printReturnPolicyOnReceipt = shop.printReturnPolicyOnReceipt;
     }
 
     await setDoc(shopRef, payload);

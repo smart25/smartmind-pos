@@ -225,6 +225,8 @@ export interface Shop {
   enableKitchenOrderPrinting?: boolean;
   kitchenCategoryNames?: string[];
   kitchenPrinterRouting?: 'same_as_receipt' | 'dedicated_printer';
+  returnWindowDays?: number | null; // null/undefined = No Limit, 0 = Same Day Only, N > 0 = within N days
+  printReturnPolicyOnReceipt?: boolean;
 }
 
 export interface ProductCategory {

@@ -1,5 +1,6 @@
 import { Business, Shop, SaleTransaction, User } from '../types/pos';
 import type { EndOfDayReportData } from './endOfDayReport';
+import { formatReturnPolicyReceiptNote } from './returnWindowPolicy';
 import {
   formatCurrency,
   getShopPrinterSettings,
@@ -89,6 +90,13 @@ export function generateSaleReceiptHtml(options: {
   const receiptNo = escapeHtml(sale.receiptNumber || sale.id);
   const dateFormatted = escapeHtml(sale.createdAt || new Date().toLocaleString());
   const footerNote = escapeHtml(shop.receiptFooterNote || 'Thank you for your patronage!');
+  const returnPolicyText = formatReturnPolicyReceiptNote(
+    shop.returnWindowDays,
+    shop.printReturnPolicyOnReceipt
+  );
+  const returnPolicyHtml = returnPolicyText
+    ? `<div style="margin-top: 3px; font-weight: 600;">${escapeHtml(returnPolicyText)}</div>`
+    : '';
 
   let paymentLabel = sale.paymentMethod.replace(/_/g, ' ').toUpperCase();
   if (sale.paymentMethod === 'credit') {
@@ -217,6 +225,7 @@ export function generateSaleReceiptHtml(options: {
 
   <div class="footer">
     <div>${footerNote}</div>
+    ${returnPolicyHtml}
     <div style="margin-top: 4px;">SmartMind POS · Official Customer Receipt</div>
   </div>
 </body>
@@ -430,6 +439,7 @@ export function generateSaleReceiptHtml(options: {
 
   <div class="footer">
     <div>${footerNote}</div>
+    ${returnPolicyHtml}
     <div style="margin-top: 3px; font-size: 9px; color: #555;">SmartMind POS · Retail System</div>
   </div>
 
