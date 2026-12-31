@@ -2727,7 +2727,7 @@ export const PosPage: React.FC<PosPageProps> = ({
 
                       <h3
                         title={product.name}
-                        className="text-xs font-bold text-slate-900 mt-1 line-clamp-1 leading-snug"
+                        className="text-sm sm:text-base font-bold text-slate-900 mt-1.5 line-clamp-2 leading-snug"
                       >
                         {product.name}
                       </h3>
@@ -2800,9 +2800,11 @@ export const PosPage: React.FC<PosPageProps> = ({
                           {product.sku}
                           <div className="text-slate-400">{product.barcode}</div>
                         </td>
-                        <td className="py-3 px-4 font-semibold text-slate-900">
-                          {product.name}
-                          <div className="font-normal text-slate-500">
+                        <td className="py-3 px-4">
+                          <div className="text-sm sm:text-base font-bold text-slate-900 leading-snug">
+                            {product.name}
+                          </div>
+                          <div className="text-xs font-normal text-slate-500 mt-0.5">
                             {product.categoryName}
                           </div>
                         </td>
@@ -3085,7 +3087,7 @@ export const PosPage: React.FC<PosPageProps> = ({
                     className="p-3.5 flex items-center justify-between gap-3"
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="text-xs font-semibold text-slate-900 truncate">
+                      <p className="text-sm font-semibold text-slate-900 truncate">
                         {item.product.name}
                       </p>
                       <div className="flex items-center gap-1.5 flex-wrap text-xs font-mono tabular-nums text-slate-500 mt-0.5">
